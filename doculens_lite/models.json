@@ -1,0 +1,58 @@
+{
+  "schema_version": 1,
+  "default_model": "complex",
+  "weights_included": false,
+  "models": [
+    {
+      "id": "light",
+      "label": "轻档 · LightOnOCR-3-0.8B",
+      "adapter": "lighton_vllm",
+      "provider": "lightonai",
+      "model_id": "lightonai/LightOnOCR-3-0.8B",
+      "official_repo": "https://github.com/lightonai/LightOnOCR",
+      "official_model_card": "https://modelscope.cn/models/lightonai/LightOnOCR-3-0.8B",
+      "code_license": "Apache-2.0",
+      "weight_license": "Apache-2.0",
+      "weight_bytes": 1706030528,
+      "precision": "BF16",
+      "official_min_vram": null,
+      "vram_note": "No official consumer minimum VRAM statement was found. The 6/8 GB tier in the overview is an estimate and requires local measurement.",
+      "readiness": "Requires an explicitly started loopback OpenAI-compatible vLLM service. DocuLens-Lite never starts it or downloads weights.",
+      "environment": {
+        "DOCULENS_LIGHTON_BASE_URL": "http://127.0.0.1:8010/v1",
+        "DOCULENS_LIGHTON_MODEL": "lightonai/LightOnOCR-3-0.8B"
+      },
+      "download_instructions": "Follow the official LightOnOCR repository. Download lightonai/LightOnOCR-3-0.8B into a user-controlled model cache, then start the official vLLM server manually. No download is performed by this application."
+    },
+    {
+      "id": "complex",
+      "label": "复杂版面 · PaddleOCR-VL-1.6",
+      "adapter": "paddle_v1_6",
+      "provider": "PaddlePaddle",
+      "model_id": "PaddleOCR-VL-1.6-0.9B",
+      "official_repo": "https://github.com/PaddlePaddle/PaddleOCR",
+      "official_model_card": "https://modelscope.cn/models/PaddlePaddle/PaddleOCR-VL-1.6",
+      "code_license": "Apache-2.0",
+      "weight_license": "Apache-2.0",
+      "weight_bytes": 1917255968,
+      "precision": "BF16",
+      "official_min_vram": null,
+      "vram_note": "Official PaddleOCR-VL deployment guidance includes RTX 3060 tuning. NVIDIA specifies a 12GB GDDR6 RTX 3060 variant. This is official hardware-specific deployment guidance, not a measured minimum-VRAM guarantee.",
+      "companion_models": [
+        {
+          "model_id": "PP-DocLayoutV2",
+          "role": "layout detection and reading order",
+          "official_model_card": "https://modelscope.cn/models/PaddlePaddle/PP-DocLayoutV2",
+          "weight_license": "Apache-2.0"
+        }
+      ],
+      "readiness": "Requires paddleocr[doc-parser], a local PP-DocLayoutV2 directory, and a local PaddleOCR-VL-1.6 directory. Missing directories never trigger an automatic download.",
+      "environment": {
+        "DOCULENS_PADDLE_LAYOUT_DIR": "<local PP-DocLayoutV2 directory>",
+        "DOCULENS_PADDLE_VLM_DIR": "<local PaddleOCR-VL-1.6 directory>",
+        "DOCULENS_PADDLE_DEVICE": "gpu"
+      },
+      "download_instructions": "Follow the official PaddleOCR-VL-1.6 and PP-DocLayoutV2 model cards. Place both official model directories locally and set the two environment variables. The application does not download either model."
+    }
+  ]
+}

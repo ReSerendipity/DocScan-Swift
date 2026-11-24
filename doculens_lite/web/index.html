@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>DocuLens Lite · 本地文档识别</title>
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">DL</div>
+        <div>
+          <div class="brand-name">DocuLens <span>Lite</span></div>
+          <div class="brand-subtitle">本地 OCR 与文档结构化工作台</div>
+        </div>
+      </div>
+      <div class="local-badge"><span class="status-dot"></span>127.0.0.1 · 本地处理</div>
+    </header>
+
+    <main class="main-grid">
+      <section class="panel import-panel" aria-labelledby="import-title">
+        <div class="panel-heading">
+          <div>
+            <p class="eyebrow">INPUT</p>
+            <h1 id="import-title">导入文档</h1>
+          </div>
+          <span class="format-chip">PNG / JPEG / PDF</span>
+        </div>
+
+        <input id="fileInput" type="file" accept=".png,.jpg,.jpeg,.pdf,image/png,image/jpeg,application/pdf" hidden>
+        <div id="dropzone" class="dropzone" role="button" tabindex="0" aria-label="选择或拖入 PNG、JPEG、PDF 文件">
+          <div class="dropzone-icon" aria-hidden="true">⇧</div>
+          <strong>拖入文件，或点击选择</strong>
+          <span>扫描件与图片在本机逐页处理，不上传第三方</span>
+          <span id="fileInfo" class="file-info">尚未选择文件</span>
+        </div>
+
+        <div class="field">
+          <label for="modelSelect">识别模型</label>
+          <select id="modelSelect" disabled></select>
+          <div id="modelStatuses" class="model-statuses" aria-live="polite"></div>
+        </div>
+
+        <div class="field-row">
+          <div class="field">
+            <label for="languageInput">语言提示 <span class="optional">可选</span></label>
+            <input id="languageInput" type="text" maxlength="64" placeholder="例如：中文、英文、中英混排">
+          </div>
+          <div class="field dpi-field">
+            <label for="dpiSelect">PDF 渲染</label>
+            <select id="dpiSelect">
+              <option value="120">120 DPI</option>
+              <option value="160" selected>160 DPI</option>
+              <option value="220">220 DPI</option>
+              <option value="300">300 DPI</option>
+            </select>
+          </div>
+        </div>
+
+        <label class="check-field">
+          <input id="segmentInput" type="checkbox" checked>
+          <span>长页自动分段 <small>使用重叠区域，边界内容可能重复</small></span>
+        </label>
+
+        <button id="startButton" class="primary-button" type="button" disabled>开始识别</button>
+        <div id="importError" class="inline-error" role="alert" hidden></div>
+
+        <div class="privacy-note">
+          <strong>权重未随项目分发</strong>
+          <p>无模型时任务会进入 <code>NOT_READY</code>，页面保留预览，不生成伪造文本。</p>
+        </div>
+      </section>
+
+      <section class="panel workspace" aria-labelledby="workspace-title">
+        <div class="workspace-header">
+          <div>
+            <p class="eyebrow">WORKBENCH</p>
+            <h2 id="workspace-title">原图与识别结果</h2>
+          </div>
+          <button id="refreshModels" class="text-button" type="button">刷新模型状态</button>
+        </div>
+
+        <div id="emptyState" class="empty-state">
+          <div class="empty-illustration" aria-hidden="true">
+            <div class="paper paper-back"></div>
+            <div class="paper paper-front"><i></i><i></i><i></i><i></i></div>
+          </div>
+          <h3>从左侧导入一份文档</h3>
+          <p>页面渲染、模型状态、识别进度与结构化结果会显示在这里。</p>
+        </div>
+
+        <div id="taskView" hidden>
+          <div class="task-summary">
+            <div class="task-title-row">
+              <div>
+                <h3 id="taskName">—</h3>
+                <p id="taskMeta">—</p>
+              </div>
+              <span id="statusBadge" class="status-badge">QUEUED</span>
+            </div>
+            <div class="progress-track" aria-label="任务进度"><div id="progressBar"></div></div>
+            <div class="progress-caption">
+              <span id="progressText">等待开始</span>
+              <div class="task-actions">
+                <a id="downloadMarkdown" class="text-button" hidden>下载 Markdown</a>
+                <a id="downloadJson" class="text-button" hidden>下载 JSON</a>
+                <button id="retryButton" class="secondary-button" type="button" hidden>重试</button>
+                <button id="cancelButton" class="secondary-button" type="button" hidden>取消</button>
+              </div>
+            </div>
+            <div id="taskError" class="task-error" role="alert" hidden></div>
+          </div>
+
+          <div class="compare-grid">
+            <aside class="page-sidebar" aria-label="页面列表">
+              <div class="section-label">页面 <span id="pageCount">0</span></div>
+              <div id="pageList" class="page-list"></div>
+            </aside>
+
+            <div class="document-pane">
+              <div class="pane-toolbar">
+                <div class="page-tabs" role="tablist" aria-label="输出格式">
+                  <button id="markdownTab" class="page-tab active" type="button" role="tab" aria-selected="true">Markdown</button>
+                  <button id="jsonTab" class="page-tab" type="button" role="tab" aria-selected="false">JSON</button>
+                </div>
+                <button id="copyButton" class="text-button" type="button">复制当前页</button>
+              </div>
+              <div class="image-pane">
+                <div class="section-label">原图 / 渲染页</div>
+                <div class="image-stage">
+                  <img id="pageImage" alt="当前页面预览" hidden>
+                  <div id="imagePlaceholder" class="image-placeholder">正在准备页面预览…</div>
+                </div>
+              </div>
+              <div class="text-pane">
+                <div class="section-label">识别文本 <span id="pageState">—</span></div>
+                <pre id="outputText" tabindex="0">尚未生成识别文本。</pre>
+                <div id="pageWarnings" class="page-warnings"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <span>DocuLens Lite 0.1.0</span>
+      <span>源码与开发模式可验证 · 真实模型未随首版验证</span>
+    </footer>
+  </div>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <script src="/static/app.js" defer></script>
+</body>
+</html>
