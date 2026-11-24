@@ -11,12 +11,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from doculens_lite.adapters.base import ModelStatus, OCRAdapter, OCRResult
-from doculens_lite.config import Settings
-from doculens_lite.documents import prepare_document
-from doculens_lite.errors import DocuLensError, TaskNotFoundError, TaskStateError, TaskTimeoutError
-from doculens_lite.models import get_model
-from doculens_lite.outputs import build_document_payload, build_page_output, utc_now
+from docscan_lite.adapters.base import ModelStatus, OCRAdapter, OCRResult
+from docscan_lite.config import Settings
+from docscan_lite.documents import prepare_document
+from docscan_lite.errors import DocScanError, TaskNotFoundError, TaskStateError, TaskTimeoutError
+from docscan_lite.models import get_model
+from docscan_lite.outputs import build_document_payload, build_page_output, utc_now
 
 ACTIVE_STATUSES = {"QUEUED", "RUNNING", "CANCEL_REQUESTED"}
 TERMINAL_STATUSES = {"SUCCEEDED", "FAILED", "CANCELLED", "NOT_READY"}
@@ -91,7 +91,7 @@ class TaskManager:
         self.tasks_dir.mkdir(parents=True, exist_ok=True)
         self._tasks: dict[str, TaskRecord] = {}
         self._lock = threading.RLock()
-        self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="doculens-task")
+        self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="docscan-task")
 
     @staticmethod
     def _safe_name(filename: str) -> str:
@@ -390,7 +390,7 @@ class TaskManager:
                 for page in record.pages:
                     if page["status"] in {"PENDING", "RUNNING"}:
                         page["status"] = "CANCELLED"
-        except DocuLensError as exc:
+        except DocScanError as exc:
             with record.lock:
                 record.status = "FAILED"
                 record.error = exc.to_dict()

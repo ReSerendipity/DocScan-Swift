@@ -8,8 +8,8 @@ from typing import Any
 import pypdfium2
 from PIL import Image, ImageOps
 
-from doculens_lite.config import Settings
-from doculens_lite.errors import DocumentTooLargeError, InvalidFileError, PDFRenderError
+from docscan_lite.config import Settings
+from docscan_lite.errors import DocumentTooLargeError, InvalidFileError, PDFRenderError
 
 
 @dataclass(frozen=True)

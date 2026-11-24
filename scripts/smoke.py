@@ -39,15 +39,15 @@ def main() -> None:
     run_dir = ROOT / "output" / f"smoke-{datetime.now().strftime('%Y%m%d-%H%M%S')}"
     run_dir.mkdir(parents=True, exist_ok=False)
     env = os.environ.copy()
-    env["DOCULENS_PORT"] = str(port)
-    env["DOCULENS_DATA_DIR"] = str(run_dir / "data")
-    env["DOCULENS_LIGHTON_BASE_URL"] = "http://127.0.0.1:9/v1"
-    env.pop("DOCULENS_PADDLE_LAYOUT_DIR", None)
-    env.pop("DOCULENS_PADDLE_VLM_DIR", None)
+    env["DOCSCAN_PORT"] = str(port)
+    env["DOCSCAN_DATA_DIR"] = str(run_dir / "data")
+    env["DOCSCAN_LIGHTON_BASE_URL"] = "http://127.0.0.1:9/v1"
+    env.pop("DOCSCAN_PADDLE_LAYOUT_DIR", None)
+    env.pop("DOCSCAN_PADDLE_VLM_DIR", None)
     log_path = run_dir / "server.log"
     with log_path.open("w", encoding="utf-8") as log:
         process = subprocess.Popen(
-            [sys.executable, "-m", "doculens_lite", "--port", str(port)],
+            [sys.executable, "-m", "docscan_lite", "--port", str(port)],
             cwd=ROOT,
             env=env,
             stdout=log,
@@ -76,7 +76,7 @@ def main() -> None:
             image = Image.new("RGB", (320, 220), (250, 250, 250))
             buffer = io.BytesIO()
             image.save(buffer, format="PNG")
-            boundary = f"----doculens-{uuid.uuid4().hex}"
+            boundary = f"----docscan-{uuid.uuid4().hex}"
             body = (
                 f"--{boundary}\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\ncomplex\r\n"
                 f"--{boundary}\r\nContent-Disposition: form-data; name=\"language\"\r\n\r\n中文\r\n"
@@ -105,7 +105,7 @@ def main() -> None:
                 assert response.headers["Content-Type"].startswith("image/png")
             with urllib.request.urlopen(f"{base}/", timeout=5) as response:
                 html = response.read().decode("utf-8")
-                assert "DocuLens" in html and "NOT_READY" in html
+                assert "DocScan" in html and "NOT_READY" in html
             summary = {
                 "status": "PASS",
                 "mode": "development",

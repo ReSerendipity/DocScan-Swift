@@ -17,10 +17,10 @@
       "precision": "BF16",
       "official_min_vram": null,
       "vram_note": "No official consumer minimum VRAM statement was found. The 6/8 GB tier in the overview is an estimate and requires local measurement.",
-      "readiness": "Requires an explicitly started loopback OpenAI-compatible vLLM service. DocuLens-Lite never starts it or downloads weights.",
+      "readiness": "Requires an explicitly started loopback OpenAI-compatible vLLM service. DocScan-Lite never starts it or downloads weights.",
       "environment": {
-        "DOCULENS_LIGHTON_BASE_URL": "http://127.0.0.1:8010/v1",
-        "DOCULENS_LIGHTON_MODEL": "lightonai/LightOnOCR-3-0.8B"
+        "DOCSCAN_LIGHTON_BASE_URL": "http://127.0.0.1:8010/v1",
+        "DOCSCAN_LIGHTON_MODEL": "lightonai/LightOnOCR-3-0.8B"
       },
       "download_instructions": "Follow the official LightOnOCR repository. Download lightonai/LightOnOCR-3-0.8B into a user-controlled model cache, then start the official vLLM server manually. No download is performed by this application."
     },
@@ -48,9 +48,9 @@
       ],
       "readiness": "Requires paddleocr[doc-parser], a local PP-DocLayoutV2 directory, and a local PaddleOCR-VL-1.6 directory. Missing directories never trigger an automatic download.",
       "environment": {
-        "DOCULENS_PADDLE_LAYOUT_DIR": "<local PP-DocLayoutV2 directory>",
-        "DOCULENS_PADDLE_VLM_DIR": "<local PaddleOCR-VL-1.6 directory>",
-        "DOCULENS_PADDLE_DEVICE": "gpu"
+        "DOCSCAN_PADDLE_LAYOUT_DIR": "<local PP-DocLayoutV2 directory>",
+        "DOCSCAN_PADDLE_VLM_DIR": "<local PaddleOCR-VL-1.6 directory>",
+        "DOCSCAN_PADDLE_DEVICE": "gpu"
       },
       "download_instructions": "Follow the official PaddleOCR-VL-1.6 and PP-DocLayoutV2 model cards. Place both official model directories locally and set the two environment variables. The application does not download either model."
     }

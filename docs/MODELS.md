@@ -42,9 +42,9 @@ python -m pip install -U "paddleocr[doc-parser]>=3.6.0"
 Windows 上 PP-DocLayoutV2 官方模型卡明确建议 WSL 或 Docker。应用本身可在 Windows 运行开发模式；真实 PaddleOCR-VL 验收应优先在 WSL2 / 官方支持环境进行。
 
 ```bash
-export DOCULENS_PADDLE_LAYOUT_DIR="/path/to/PP-DocLayoutV2"
-export DOCULENS_PADDLE_VLM_DIR="/path/to/PaddleOCR-VL-1.6"
-export DOCULENS_PADDLE_DEVICE="gpu"
+export DOCSCAN_PADDLE_LAYOUT_DIR="/path/to/PP-DocLayoutV2"
+export DOCSCAN_PADDLE_VLM_DIR="/path/to/PaddleOCR-VL-1.6"
+export DOCSCAN_PADDLE_DEVICE="gpu"
 ```
 
 两个目录必须显式设置，避免官方流水线在目录为空时自动下载。首版关闭方向分类与文档矫正，只启用版面检测和 VLM 识别。
@@ -70,8 +70,8 @@ vllm serve lightonai/LightOnOCR-3-0.8B \
 应用默认连接：
 
 ```bash
-export DOCULENS_LIGHTON_BASE_URL="http://127.0.0.1:8010/v1"
-export DOCULENS_LIGHTON_MODEL="lightonai/LightOnOCR-3-0.8B"
+export DOCSCAN_LIGHTON_BASE_URL="http://127.0.0.1:8010/v1"
+export DOCSCAN_LIGHTON_MODEL="lightonai/LightOnOCR-3-0.8B"
 ```
 
 只接受字面回环 IP，拒绝远程地址、URL 凭据和重定向，避免把本地文档发送到云 OCR。Windows 原生 vLLM 支持不能假定；按官方依赖矩阵选择 WSL2 / Linux 或兼容环境。

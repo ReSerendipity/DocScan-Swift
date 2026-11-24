@@ -5,9 +5,9 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from doculens_lite.adapters.base import Block, OCRResult
-from doculens_lite.api import create_app
-from doculens_lite.tasks import TaskManager
+from docscan_lite.adapters.base import Block, OCRResult
+from docscan_lite.api import create_app
+from docscan_lite.tasks import TaskManager
 from tests.fakes import FakeAdapter
 from tests.helpers import make_png, make_settings
 
@@ -26,7 +26,7 @@ def test_health_root_and_model_manifest(tmp_path: Path):
         assert client.get("/api/health").json() == {
             "status": "ok", "bind": "127.0.0.1", "weights_included": False
         }
-        assert "DocuLens" in client.get("/").text
+        assert "DocScan" in client.get("/").text
         assert client.get("/static/app.js").status_code == 200
         models = client.get("/api/models").json()
         assert models["default_model"] == "complex"

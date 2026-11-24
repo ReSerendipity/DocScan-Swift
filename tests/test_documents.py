@@ -5,8 +5,8 @@ from pathlib import Path
 import pypdfium2
 import pytest
 
-from doculens_lite.documents import prepare_document, sniff_media_type
-from doculens_lite.errors import DocumentTooLargeError, InvalidFileError, PDFRenderError
+from docscan_lite.documents import prepare_document, sniff_media_type
+from docscan_lite.errors import DocumentTooLargeError, InvalidFileError, PDFRenderError
 from tests.helpers import make_pdf, make_png, make_settings
 
 

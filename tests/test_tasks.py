@@ -6,9 +6,9 @@ from pathlib import Path
 
 import pytest
 
-from doculens_lite.adapters.base import Block, OCRResult
-from doculens_lite.errors import AdapterError
-from doculens_lite.tasks import TaskManager
+from docscan_lite.adapters.base import Block, OCRResult
+from docscan_lite.errors import AdapterError
+from docscan_lite.tasks import TaskManager
 from tests.fakes import FakeAdapter
 from tests.helpers import make_png, make_settings
 

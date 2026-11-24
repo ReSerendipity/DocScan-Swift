@@ -7,9 +7,9 @@ import threading
 from pathlib import Path
 from typing import Any
 
-from doculens_lite.adapters.base import Block, ModelStatus, OCRAdapter, OCRResult
-from doculens_lite.config import Settings
-from doculens_lite.errors import AdapterError, ModelNotReadyError
+from docscan_lite.adapters.base import Block, ModelStatus, OCRAdapter, OCRResult
+from docscan_lite.config import Settings
+from docscan_lite.errors import AdapterError, ModelNotReadyError
 
 
 def _has_model_files(path: Path | None) -> bool:
@@ -37,13 +37,13 @@ class PaddleAdapter(OCRAdapter):
         if not _has_model_files(self.settings.paddle_layout_dir):
             return ModelStatus(
                 "NOT_READY",
-                "Set DOCULENS_PADDLE_LAYOUT_DIR to a local PP-DocLayoutV2 model directory.",
+                "Set DOCSCAN_PADDLE_LAYOUT_DIR to a local PP-DocLayoutV2 model directory.",
                 self.model_id,
             )
         if not _has_model_files(self.settings.paddle_vlm_dir):
             return ModelStatus(
                 "NOT_READY",
-                "Set DOCULENS_PADDLE_VLM_DIR to a local PaddleOCR-VL-1.6 model directory.",
+                "Set DOCSCAN_PADDLE_VLM_DIR to a local PaddleOCR-VL-1.6 model directory.",
                 self.model_id,
             )
         try:

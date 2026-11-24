@@ -1,6 +1,6 @@
 # Third-Party Notices
 
-DocuLens-Lite shell code is licensed under Apache-2.0. This notice does not
+DocScan-Lite shell code is licensed under Apache-2.0. This notice does not
 relicense upstream code, model weights, datasets, or model outputs.
 
 ## LightOnOCR

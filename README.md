@@ -1,4 +1,4 @@
-# DocuLens Lite
+# DocScan Lite
 
 本地 OCR 与文档解析工作台：导入 PNG / JPEG / 扫描 PDF，在本机逐页渲染，输出保留阅读顺序、表格结构与公式的 Markdown / JSON。
 
@@ -32,19 +32,19 @@
 ```bash
 python -m venv .venv
 .venv/Scripts/python -m pip install -r requirements.txt
-.venv/Scripts/python -m doculens_lite
+.venv/Scripts/python -m docscan_lite
 ```
 
 打开 `http://127.0.0.1:8765`。可用 `--port` 更换端口；服务地址仍固定为回环。
 
-任务文件和结果写入项目内 `data/`，已被 `.gitignore` 排除。可用 `DOCULENS_DATA_DIR` 改到其他本机目录。
+任务文件和结果写入项目内 `data/`，已被 `.gitignore` 排除。可用 `DOCSCAN_DATA_DIR` 改到其他本机目录。
 
 ## 无模型开发模式
 
 直接启动即可导入样例并创建任务。应用会先本地渲染，再检查模型；未配置权重或推理服务时，任务进入 `NOT_READY`，不调用模型。
 
 ```bash
-.venv/Scripts/python -m doculens_lite --check
+.venv/Scripts/python -m docscan_lite --check
 ```
 
 ## 模型配置
@@ -58,9 +58,9 @@ python -m venv .venv
 ```bash
 python -m pip install paddlepaddle-gpu==3.2.1 -i https://www.paddlepaddle.org.cn/packages/stable/cu126/
 python -m pip install -U "paddleocr[doc-parser]>=3.6.0"
-export DOCULENS_PADDLE_LAYOUT_DIR="/path/to/PP-DocLayoutV2"
-export DOCULENS_PADDLE_VLM_DIR="/path/to/PaddleOCR-VL-1.6"
-export DOCULENS_PADDLE_DEVICE="gpu"
+export DOCSCAN_PADDLE_LAYOUT_DIR="/path/to/PP-DocLayoutV2"
+export DOCSCAN_PADDLE_VLM_DIR="/path/to/PaddleOCR-VL-1.6"
+export DOCSCAN_PADDLE_DEVICE="gpu"
 ```
 
 Windows 上 PP-DocLayoutV2 官方模型卡建议 WSL 或 Docker；真实推理验收优先在 WSL2 / 官方支持环境进行。必须显式提供两个模型目录，避免官方流水线自动下载。
@@ -76,8 +76,8 @@ vllm serve lightonai/LightOnOCR-3-0.8B \
   --mm-processor-cache-gb 0 \
   --no-enable-prefix-caching \
   --port 8010
-export DOCULENS_LIGHTON_BASE_URL="http://127.0.0.1:8010/v1"
-export DOCULENS_LIGHTON_MODEL="lightonai/LightOnOCR-3-0.8B"
+export DOCSCAN_LIGHTON_BASE_URL="http://127.0.0.1:8010/v1"
+export DOCSCAN_LIGHTON_MODEL="lightonai/LightOnOCR-3-0.8B"
 ```
 
 以上命令只是用户显式配置说明，本轮未执行。Windows 原生 vLLM 支持不能假定，应按官方矩阵选择 WSL2 / Linux 或兼容环境。
@@ -122,7 +122,7 @@ JSON 顶层包含：
 ## 目录
 
 ```text
-doculens_lite/
+docscan_lite/
   adapters/       LightOnOCR 与 PaddleOCR 按需适配
   web/            无构建步骤的本地工作台
   api.py          回环 API 与静态页面

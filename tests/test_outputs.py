@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-from doculens_lite.adapters.base import Block, OCRResult
-from doculens_lite.outputs import (
+from docscan_lite.adapters.base import Block, OCRResult
+from docscan_lite.outputs import (
     build_page_output,
     combine_page_markdown,
     parse_lighton_result,

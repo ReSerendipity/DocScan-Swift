@@ -10,12 +10,12 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from doculens_lite.adapters import LightOnAdapter, PaddleAdapter
-from doculens_lite.config import ROOT, Settings
-from doculens_lite.documents import sniff_media_type
-from doculens_lite.errors import DocuLensError, DocumentTooLargeError, InvalidRequestError
-from doculens_lite.models import get_model, load_manifest
-from doculens_lite.tasks import TaskManager
+from docscan_lite.adapters import LightOnAdapter, PaddleAdapter
+from docscan_lite.config import ROOT, Settings
+from docscan_lite.documents import sniff_media_type
+from docscan_lite.errors import DocScanError, DocumentTooLargeError, InvalidRequestError
+from docscan_lite.models import get_model, load_manifest
+from docscan_lite.tasks import TaskManager
 
 
 def create_app(settings: Settings | None = None, manager: TaskManager | None = None) -> FastAPI:
@@ -33,7 +33,7 @@ def create_app(settings: Settings | None = None, manager: TaskManager | None = N
         yield
         manager.shutdown()
 
-    app = FastAPI(title="DocuLens-Lite", version="0.1.0", lifespan=lifespan)
+    app = FastAPI(title="DocScan-Lite", version="0.1.0", lifespan=lifespan)
     app.state.settings = settings
     app.state.task_manager = manager
 
@@ -63,8 +63,8 @@ def create_app(settings: Settings | None = None, manager: TaskManager | None = N
         response.headers["X-Content-Type-Options"] = "nosniff"
         return response
 
-    @app.exception_handler(DocuLensError)
-    async def handle_doculens_error(request: Request, exc: DocuLensError):
+    @app.exception_handler(DocScanError)
+    async def handle_docscan_error(request: Request, exc: DocScanError):
         return JSONResponse(status_code=exc.status_code, content={"error": exc.to_dict()})
 
     @app.exception_handler(RequestValidationError)
@@ -160,13 +160,13 @@ def create_app(settings: Settings | None = None, manager: TaskManager | None = N
         return FileResponse(
             path,
             media_type="application/json; charset=utf-8",
-            filename=f"{stem}.doculens.json",
+            filename=f"{stem}.docscan.json",
             headers={"Cache-Control": "no-store"},
         )
 
     @app.get("/")
     async def index():
-        return FileResponse(ROOT / "doculens_lite" / "web" / "index.html")
+        return FileResponse(ROOT / "docscan_lite" / "web" / "index.html")
 
-    app.mount("/static", StaticFiles(directory=ROOT / "doculens_lite" / "web"), name="static")
+    app.mount("/static", StaticFiles(directory=ROOT / "docscan_lite" / "web"), name="static")
     return app
