@@ -11,12 +11,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from docscan_lite.adapters.base import ModelStatus, OCRAdapter, OCRResult
-from docscan_lite.config import Settings
-from docscan_lite.documents import prepare_document
-from docscan_lite.errors import DocScanError, TaskNotFoundError, TaskStateError, TaskTimeoutError
-from docscan_lite.models import get_model
-from docscan_lite.outputs import build_document_payload, build_page_output, utc_now
+from docscan_swift.adapters.base import ModelStatus, OCRAdapter, OCRResult
+from docscan_swift.config import Settings
+from docscan_swift.documents import prepare_document
+from docscan_swift.errors import DocScanError, TaskNotFoundError, TaskStateError, TaskTimeoutError
+from docscan_swift.models import get_model
+from docscan_swift.outputs import build_document_payload, build_page_output, utc_now
 
 ACTIVE_STATUSES = {"QUEUED", "RUNNING", "CANCEL_REQUESTED"}
 TERMINAL_STATUSES = {"SUCCEEDED", "FAILED", "CANCELLED", "NOT_READY"}

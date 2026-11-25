@@ -17,7 +17,7 @@
       "precision": "BF16",
       "official_min_vram": null,
       "vram_note": "No official consumer minimum VRAM statement was found. The 6/8 GB tier in the overview is an estimate and requires local measurement.",
-      "readiness": "Requires an explicitly started loopback OpenAI-compatible vLLM service. DocScan-Lite never starts it or downloads weights.",
+      "readiness": "Requires an explicitly started loopback OpenAI-compatible vLLM service. DocScan-Swift never starts it or downloads weights.",
       "environment": {
         "DOCSCAN_LIGHTON_BASE_URL": "http://127.0.0.1:8010/v1",
         "DOCSCAN_LIGHTON_MODEL": "lightonai/LightOnOCR-3-0.8B"

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from docscan_lite import __main__ as cli
+from docscan_swift import __main__ as cli
 
 
 def test_cli_factory_uses_selected_port(monkeypatch):
@@ -12,7 +12,7 @@ def test_cli_factory_uses_selected_port(monkeypatch):
 
     monkeypatch.delenv("DOCSCAN_PORT", raising=False)
     monkeypatch.setattr(cli.uvicorn, "run", fake_run)
-    monkeypatch.setattr("sys.argv", ["docscan-lite", "--port", "10988"])
+    monkeypatch.setattr("sys.argv", ["docscan-swift", "--port", "10988"])
 
     cli.main()
 

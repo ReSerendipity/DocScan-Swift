@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 from html.parser import HTMLParser
 from typing import Any
 
-from docscan_lite.adapters.base import Block, OCRResult
+from docscan_swift.adapters.base import Block, OCRResult
 
 GROUNDING_RE = re.compile(
     r"^\s*!\[([^\]]+)\]\(\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*,"

@@ -47,7 +47,7 @@ def main() -> None:
     log_path = run_dir / "server.log"
     with log_path.open("w", encoding="utf-8") as log:
         process = subprocess.Popen(
-            [sys.executable, "-m", "docscan_lite", "--port", str(port)],
+            [sys.executable, "-m", "docscan_swift", "--port", str(port)],
             cwd=ROOT,
             env=env,
             stdout=log,

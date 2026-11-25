@@ -4,7 +4,7 @@ from pathlib import Path
 
 from PIL import Image
 
-from docscan_lite.config import Settings
+from docscan_swift.config import Settings
 
 
 def make_png(path: Path, size: tuple[int, int] = (120, 80), color=(20, 30, 40)) -> bytes:

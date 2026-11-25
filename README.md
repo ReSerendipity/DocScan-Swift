@@ -1,4 +1,4 @@
-# DocScan Lite
+# DocScan Swift
 
 本地 OCR 与文档解析工作台：导入 PNG / JPEG / 扫描 PDF，在本机逐页渲染，输出保留阅读顺序、表格结构与公式的 Markdown / JSON。
 
@@ -35,7 +35,7 @@
 ```bash
 python -m venv .venv
 .venv/Scripts/python -m pip install -r requirements.txt
-.venv/Scripts/python -m docscan_lite
+.venv/Scripts/python -m docscan_swift
 ```
 
 打开 `http://127.0.0.1:8765`。可用 `--port` 更换端口；服务地址仍固定为回环。
@@ -47,7 +47,7 @@ python -m venv .venv
 直接启动即可导入样例并创建任务。应用会先本地渲染，再检查模型；未配置权重或推理服务时，任务进入 `NOT_READY`，不调用模型。
 
 ```bash
-.venv/Scripts/python -m docscan_lite --check
+.venv/Scripts/python -m docscan_swift --check
 ```
 
 ## 模型配置
@@ -72,10 +72,10 @@ python -m venv .venv-real
 权重与启动：
 
 ```powershell
-$env:DOCSCAN_PADDLE_LAYOUT_DIR = "C:\Users\Doro\APP\repository\DocScan-Lite\models\PP-DocLayoutV2"
-$env:DOCSCAN_PADDLE_VLM_DIR = "C:\Users\Doro\APP\repository\DocScan-Lite\models\PaddleOCR-VL-1.6"
+$env:DOCSCAN_PADDLE_LAYOUT_DIR = "C:\Users\Doro\APP\repository\DocScan-Swift\models\PP-DocLayoutV2"
+$env:DOCSCAN_PADDLE_VLM_DIR = "C:\Users\Doro\APP\repository\DocScan-Swift\models\PaddleOCR-VL-1.6"
 $env:DOCSCAN_PADDLE_DEVICE = "gpu"
-.venv-real\Scripts\python -m docscan_lite
+.venv-real\Scripts\python -m docscan_swift
 ```
 
 必须显式提供两个模型目录，避免官方流水线自动下载。权重不入库；本机放置于项目内 `models/`（已被 `.gitignore` 忽略）。
@@ -155,7 +155,7 @@ JSON 顶层包含：
 ## 目录
 
 ```text
-docscan_lite/
+docscan_swift/
   adapters/       LightOnOCR 与 PaddleOCR 按需适配
   web/            无构建步骤的本地工作台
   api.py          回环 API 与静态页面

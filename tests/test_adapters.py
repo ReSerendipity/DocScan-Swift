@@ -8,9 +8,9 @@ from pathlib import Path
 
 import pytest
 
-from docscan_lite.adapters.lighton import LightOnAdapter, validate_loopback_url
-from docscan_lite.adapters.paddle import PaddleAdapter
-from docscan_lite.errors import AdapterError
+from docscan_swift.adapters.lighton import LightOnAdapter, validate_loopback_url
+from docscan_swift.adapters.paddle import PaddleAdapter
+from docscan_swift.errors import AdapterError
 from tests.helpers import make_png, make_settings
 
 
@@ -117,7 +117,7 @@ def test_paddle_status_requires_local_models_and_package(tmp_path: Path, monkeyp
     (layout / "inference.pdmodel").write_bytes(b"fixture")
     (vlm / "model.safetensors").write_bytes(b"fixture")
     settings = replace(settings, paddle_layout_dir=layout, paddle_vlm_dir=vlm)
-    monkeypatch.setattr("docscan_lite.adapters.paddle.importlib.util.find_spec", lambda name: object())
+    monkeypatch.setattr("docscan_swift.adapters.paddle.importlib.util.find_spec", lambda name: object())
     assert PaddleAdapter(settings).status().status == "READY"
 
 

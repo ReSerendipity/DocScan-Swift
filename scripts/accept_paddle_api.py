@@ -1,6 +1,6 @@
-"""End-to-end acceptance: real DocScan-Lite service + real PaddleOCR-VL inference.
+"""End-to-end acceptance: real DocScan-Swift service + real PaddleOCR-VL inference.
 
-Starts ``python -m docscan_lite`` with explicit local Paddle model directories,
+Starts ``python -m docscan_swift`` with explicit local Paddle model directories,
 uploads the sample PNG through ``POST /api/tasks``, waits for the task to reach a
 terminal state, downloads the Markdown/JSON results, verifies they are non-empty
 and contain the expected Chinese/English/table content, then stops the service.
@@ -66,7 +66,7 @@ def main() -> int:
     log_path = output_dir / "service.log"
     log_handle = log_path.open("w", encoding="utf-8")
     proc = subprocess.Popen(
-        [sys.executable, "-m", "docscan_lite", "--port", str(args.port)],
+        [sys.executable, "-m", "docscan_swift", "--port", str(args.port)],
         cwd=str(PROJECT),
         env=env,
         stdout=log_handle,

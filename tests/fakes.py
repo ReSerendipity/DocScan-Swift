@@ -3,7 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Callable
 
-from docscan_lite.adapters.base import ModelStatus, OCRAdapter, OCRResult
+from docscan_swift.adapters.base import ModelStatus, OCRAdapter, OCRResult
 
 
 class FakeAdapter(OCRAdapter):

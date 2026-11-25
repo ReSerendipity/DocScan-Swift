@@ -6,9 +6,9 @@ from pathlib import Path
 
 import pytest
 
-from docscan_lite.adapters.base import Block, OCRResult
-from docscan_lite.errors import AdapterError
-from docscan_lite.tasks import TaskManager
+from docscan_swift.adapters.base import Block, OCRResult
+from docscan_swift.errors import AdapterError
+from docscan_swift.tasks import TaskManager
 from tests.fakes import FakeAdapter
 from tests.helpers import make_png, make_settings
 

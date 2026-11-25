@@ -7,9 +7,9 @@ import threading
 from pathlib import Path
 from typing import Any
 
-from docscan_lite.adapters.base import Block, ModelStatus, OCRAdapter, OCRResult
-from docscan_lite.config import Settings
-from docscan_lite.errors import AdapterError, ModelNotReadyError
+from docscan_swift.adapters.base import Block, ModelStatus, OCRAdapter, OCRResult
+from docscan_swift.config import Settings
+from docscan_swift.errors import AdapterError, ModelNotReadyError
 
 
 def _has_model_files(path: Path | None) -> bool:

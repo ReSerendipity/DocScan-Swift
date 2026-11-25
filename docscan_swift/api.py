@@ -10,12 +10,12 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from docscan_lite.adapters import LightOnAdapter, PaddleAdapter
-from docscan_lite.config import ROOT, Settings
-from docscan_lite.documents import sniff_media_type
-from docscan_lite.errors import DocScanError, DocumentTooLargeError, InvalidRequestError
-from docscan_lite.models import get_model, load_manifest
-from docscan_lite.tasks import TaskManager
+from docscan_swift.adapters import LightOnAdapter, PaddleAdapter
+from docscan_swift.config import ROOT, Settings
+from docscan_swift.documents import sniff_media_type
+from docscan_swift.errors import DocScanError, DocumentTooLargeError, InvalidRequestError
+from docscan_swift.models import get_model, load_manifest
+from docscan_swift.tasks import TaskManager
 
 
 def create_app(settings: Settings | None = None, manager: TaskManager | None = None) -> FastAPI:
@@ -33,7 +33,7 @@ def create_app(settings: Settings | None = None, manager: TaskManager | None = N
         yield
         manager.shutdown()
 
-    app = FastAPI(title="DocScan-Lite", version="0.1.0", lifespan=lifespan)
+    app = FastAPI(title="DocScan-Swift", version="0.1.0", lifespan=lifespan)
     app.state.settings = settings
     app.state.task_manager = manager
 
@@ -166,7 +166,7 @@ def create_app(settings: Settings | None = None, manager: TaskManager | None = N
 
     @app.get("/")
     async def index():
-        return FileResponse(ROOT / "docscan_lite" / "web" / "index.html")
+        return FileResponse(ROOT / "docscan_swift" / "web" / "index.html")
 
-    app.mount("/static", StaticFiles(directory=ROOT / "docscan_lite" / "web"), name="static")
+    app.mount("/static", StaticFiles(directory=ROOT / "docscan_swift" / "web"), name="static")
     return app

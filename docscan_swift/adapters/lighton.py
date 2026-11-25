@@ -9,10 +9,10 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from docscan_lite.adapters.base import ModelStatus, OCRAdapter, OCRResult
-from docscan_lite.config import Settings
-from docscan_lite.errors import AdapterError
-from docscan_lite.outputs import parse_lighton_result
+from docscan_swift.adapters.base import ModelStatus, OCRAdapter, OCRResult
+from docscan_swift.config import Settings
+from docscan_swift.errors import AdapterError
+from docscan_swift.outputs import parse_lighton_result
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
