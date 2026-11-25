@@ -72,11 +72,21 @@
     return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
   }
 
+  function selectedModelReady() {
+    const select = byId("modelSelect");
+    const model = state.models.find((item) => item.id === select.value);
+    return Boolean(model && model.readiness_status === "READY");
+  }
+
+  function updateStartButton() {
+    byId("startButton").disabled = !(state.file && selectedModelReady());
+  }
+
   function setFile(file) {
     if (!file) return;
     state.file = file;
     byId("fileInfo").textContent = `${file.name} · ${formatBytes(file.size)}`;
-    byId("startButton").disabled = false;
+    updateStartButton();
     showError("");
   }
 
@@ -94,6 +104,7 @@
     }
     select.value = payload.models.some((model) => model.id === previous) ? previous : state.defaultModel;
     select.disabled = false;
+    updateStartButton();
     const statuses = byId("modelStatuses");
     statuses.replaceChildren();
     for (const model of payload.models) {
@@ -256,7 +267,7 @@
   }
 
   async function startTask() {
-    if (!state.file) return;
+    if (!state.file || !selectedModelReady()) return;
     const form = new FormData();
     form.append("file", state.file);
     form.append("model", byId("modelSelect").value);
@@ -273,7 +284,7 @@
     } catch (error) {
       showError(error.message);
     } finally {
-      byId("startButton").disabled = !state.file;
+      updateStartButton();
     }
   }
 
@@ -342,6 +353,7 @@
       setFile(event.dataTransfer.files[0]);
     });
     byId("startButton").addEventListener("click", startTask);
+    byId("modelSelect").addEventListener("change", updateStartButton);
     byId("refreshModels").addEventListener("click", loadModels);
     byId("cancelButton").addEventListener("click", cancelTask);
     byId("retryButton").addEventListener("click", retryTask);
