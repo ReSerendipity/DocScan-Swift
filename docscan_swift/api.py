@@ -10,6 +10,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
+from docscan_swift import __version__
 from docscan_swift.adapters import LightOnAdapter, PaddleAdapter
 from docscan_swift.config import ROOT, Settings
 from docscan_swift.documents import inspect_document, sniff_media_type
@@ -33,7 +34,7 @@ def create_app(settings: Settings | None = None, manager: TaskManager | None = N
         yield
         manager.shutdown()
 
-    app = FastAPI(title="DocScan-Swift", version="0.1.0", lifespan=lifespan)
+    app = FastAPI(title="DocScan-Swift", version=__version__, lifespan=lifespan)
     app.state.settings = settings
     app.state.task_manager = manager
 
