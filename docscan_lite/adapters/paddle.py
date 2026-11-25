@@ -25,6 +25,41 @@ def _has_model_files(path: Path | None) -> bool:
     return any(any(path.glob(pattern)) for pattern in patterns)
 
 
+def _model_name_from_dir(path: Path | None, fallback: str) -> str:
+    """Read the official model name from a local Paddle model directory.
+
+    PaddleX validates that the configured name matches the directory's own
+    metadata. The official pipeline defaults to PP-DocLayoutV3 for v1.6, so a
+    user-provided PP-DocLayoutV2 directory must keep its real name.
+    """
+    if path is None:
+        return fallback
+    config_path = path / "config.json"
+    if config_path.is_file():
+        try:
+            payload = json.loads(config_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            payload = None
+        if isinstance(payload, dict):
+            global_section = payload.get("Global")
+            if isinstance(global_section, dict) and isinstance(global_section.get("model_name"), str):
+                return global_section["model_name"]
+            if isinstance(payload.get("model_name"), str):
+                return payload["model_name"]
+    inference_yml = path / "inference.yml"
+    if inference_yml.is_file():
+        try:
+            for line in inference_yml.read_text(encoding="utf-8").splitlines():
+                stripped = line.strip()
+                if stripped.startswith("model_name:"):
+                    value = stripped.split(":", 1)[1].strip().strip("'\"")
+                    if value:
+                        return value
+        except OSError:
+            pass
+    return fallback
+
+
 class PaddleAdapter(OCRAdapter):
     model_id = "PaddleOCR-VL-1.6-0.9B"
 
@@ -76,7 +111,13 @@ class PaddleAdapter(OCRAdapter):
 
                 self._pipeline = PaddleOCRVL(
                     pipeline_version="v1.6",
+                    layout_detection_model_name=_model_name_from_dir(
+                        self.settings.paddle_layout_dir, "PP-DocLayoutV2"
+                    ),
                     layout_detection_model_dir=str(self.settings.paddle_layout_dir),
+                    vl_rec_model_name=_model_name_from_dir(
+                        self.settings.paddle_vlm_dir, "PaddleOCR-VL-1.6-0.9B"
+                    ),
                     vl_rec_model_dir=str(self.settings.paddle_vlm_dir),
                     device=self.settings.paddle_device,
                     use_doc_orientation_classify=False,

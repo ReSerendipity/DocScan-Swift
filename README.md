@@ -6,13 +6,16 @@
 
 ## 当前验证状态
 
-- 状态：`CODE_READY_MODEL_UNTESTED`
+- 状态：`MODEL_TESTED`（范围：单张原创中文 A4 文档，PP-DocLayoutV2 版面检测 + PaddleOCR-VL-1.6 VLM，Windows 原生 GPU）
 - 已完成：源码、输入校验、PDF 本地渲染、长页分段、任务状态、取消 / 重试 / 超时边界、Markdown / JSON 输出。
 - 自动化测试：`36 passed`；`compileall` 与 `pip check` 通过。
 - 开发模式 HTTP 冒烟：`PASS`，真实 Uvicorn + PNG 上传 + `NOT_READY` + 页面预览，无模型推理。
 - 真实浏览器冒烟：`PASS`，覆盖 PNG / PDF 原生文件选择、模型切换、语言 / DPI、重试、Markdown / JSON 标签与空文本边界。
-- 未完成：**真实 OCR 未执行**。本轮未下载权重，未运行 PaddleOCR、LightOnOCR、vLLM 或 GPU 推理。
-- 无权重时显示 `NOT_READY`，保留页面预览，不生成伪造识别文本。
+- 真实 OCR（2026-11-25，RTX 5070 Ti Laptop 12GB）：官方权重经 ModelScope 下载并校验 SHA256；页面 1654×2339 / 200 DPI；模型加载 11.7 s；版面 + VLM 推理 20.9 s；峰值显存 8,786 MiB；VLM BF16、版面 FP32。
+- 输出：11 个版面块、1 个 5×4 表格；Markdown 含中文标题、英文行与全部表格单元格，无 `unparsed`。
+- 项目 API：真实服务 `READY`，上传同一页面后任务 `SUCCEEDED`（37.8 s），Markdown / JSON 均可下载且内容校验通过。
+- 未覆盖：多页 PDF、倾斜或低质扫描、手写体、古籍、公式、复杂合并单元格、8 GB 显卡与其他 GPU 型号。
+- 无权重时仍显示 `NOT_READY`，保留页面预览，不生成伪造识别文本。
 
 ## 功能
 
@@ -53,17 +56,29 @@ python -m venv .venv
 
 ### PaddleOCR-VL-1.6（默认复杂版面档）
 
-按官方文档安装推理依赖，并将官方权重目录放在本机：
+Windows 原生 GPU 路线已在本机实测（RTX 5070 Ti Laptop 12GB，sm_120）。隔离环境与依赖：
 
-```bash
-python -m pip install paddlepaddle-gpu==3.2.1 -i https://www.paddlepaddle.org.cn/packages/stable/cu126/
-python -m pip install -U "paddleocr[doc-parser]>=3.6.0"
-export DOCSCAN_PADDLE_LAYOUT_DIR="/path/to/PP-DocLayoutV2"
-export DOCSCAN_PADDLE_VLM_DIR="/path/to/PaddleOCR-VL-1.6"
-export DOCSCAN_PADDLE_DEVICE="gpu"
+```powershell
+python -m venv .venv-real
+.venv-real\Scripts\python -m pip install paddlepaddle-gpu==3.3.1 -i https://www.paddlepaddle.org.cn/packages/stable/cu129/
+.venv-real\Scripts\python -m pip install -U "paddleocr[doc-parser]>=3.6.0"
+.venv-real\Scripts\python -m pip install -r requirements.txt
 ```
 
-Windows 上 PP-DocLayoutV2 官方模型卡建议 WSL 或 Docker；真实推理验收优先在 WSL2 / 官方支持环境进行。必须显式提供两个模型目录，避免官方流水线自动下载。
+- `paddlepaddle-gpu==3.2.1`（cu126）的 Windows 轮子只编译了 sm_75 / 80 / 86 / 89；在 RTX 50 系（sm_120）上 `paddle.utils.run_check()` 报 `RuntimeError: Unsupported GPU architecture`。官方安装表要求 Blackwell sm_120 使用 CUDA 12.9 / 13.0 构建，因此实测版本为 **3.3.1（cu129）**。
+- 该环境**不要**继承装有 torch 的系统 site-packages：torch 2.11 自带 cuDNN 9.19，paddle 3.3.1 cu129 依赖 cuDNN 9.9，同名 DLL 会报 `OSError WinError 127`。PaddleOCR-VL 的本地 VLM 走 Paddle 原生实现，不需要 torch。
+- v1.6 流水线默认版面模型是 `PP-DocLayoutV3`；使用官方 `PP-DocLayoutV2` 时必须同时传入模型名。应用会从模型目录的 `config.json` / `inference.yml` 读取真实名称，避免 `Model name mismatch`。
+
+权重与启动：
+
+```powershell
+$env:DOCSCAN_PADDLE_LAYOUT_DIR = "C:\Users\Doro\APP\repository\DocScan-Lite\models\PP-DocLayoutV2"
+$env:DOCSCAN_PADDLE_VLM_DIR = "C:\Users\Doro\APP\repository\DocScan-Lite\models\PaddleOCR-VL-1.6"
+$env:DOCSCAN_PADDLE_DEVICE = "gpu"
+.venv-real\Scripts\python -m docscan_lite
+```
+
+必须显式提供两个模型目录，避免官方流水线自动下载。权重不入库；本机放置于项目内 `models/`（已被 `.gitignore` 忽略）。
 
 ### LightOnOCR-3-0.8B（可选轻档）
 
@@ -84,10 +99,11 @@ export DOCSCAN_LIGHTON_MODEL="lightonai/LightOnOCR-3-0.8B"
 
 ## 显存口径
 
+- 本机实测（RTX 5070 Ti Laptop 12GB，空闲 11,944 MiB）：加载 PP-DocLayoutV2 + PaddleOCR-VL-1.6 并完成单页 1654×2339 推理，峰值显存 **8,786 MiB**。
 - PaddleOCR-VL 官方文档提供 RTX 3060 调优参数，NVIDIA 官方规格确认该型号有 12GB 版本；这是官方部署依据，不是实测最低显存保证。
 - LightOnOCR-3-0.8B 未找到官方最低消费级显存声明；全景文档的 6/8GB 是估算。
 - 权重体积不等于运行时显存；页面分辨率、KV cache、版面模型、分段和并发都会影响占用。
-- 当前不承诺 6GB / 8GB 可运行，也不声称任何真实模型已测通。
+- 当前不承诺 6GB / 8GB 可运行；8,786 MiB 是本机单页实测值，不是最低显存结论。
 
 ## 测试与开发冒烟
 
@@ -100,6 +116,22 @@ export DOCSCAN_LIGHTON_MODEL="lightonai/LightOnOCR-3-0.8B"
 测试覆盖文件签名、PDF 页数与渲染失败、空白页、长页分段、表格跨度、grounding 坐标、LightOnOCR 成功 / 空结果 / HTTP 异常 / 重定向、PaddleOCR 官方结果解析、任务成功 / 未就绪 / 失败 / 取消 / 重试 / 超时，以及 API 下载和跨源写入拒绝。
 
 `scripts/smoke.py` 会启动真实本地 Uvicorn 服务，通过 HTTP 导入 PNG、创建任务并确认 `NOT_READY` 与页面预览；证据写入 `output/smoke-<timestamp>/`。它不运行模型推理。
+
+真实推理与 API 验收（需要 `.venv-real` 与本地权重）：
+
+```powershell
+.venv-real\Scripts\python scripts\run_paddle_real.py `
+  --image results\real-20261125-110004\input.png `
+  --output-dir results\real-20261125-110004 `
+  --layout-dir models\PP-DocLayoutV2 --vlm-dir models\PaddleOCR-VL-1.6 `
+  --device gpu --pipeline-version v1.6
+.venv-real\Scripts\python scripts\accept_paddle_api.py `
+  --image results\real-20261125-110004\input.png `
+  --output-dir results\real-20261125-110004 `
+  --layout-dir models\PP-DocLayoutV2 --vlm-dir models\PaddleOCR-VL-1.6 --port 8765
+```
+
+`run_paddle_real.py` 调用官方 `PaddleOCRVL(pipeline_version="v1.6")` 完整版面 + VLM 流水线，采样 `nvidia-smi` 记录峰值显存，输出官方 Markdown / JSON、`metrics.json` 与 `run.log`。`accept_paddle_api.py` 启动真实服务、通过 `POST /api/tasks` 上传样本、轮询到终态并下载两种结果，写出 `api-acceptance.json`。
 
 ## 输出 schema
 
@@ -114,8 +146,9 @@ JSON 顶层包含：
 ## 已知限制
 
 - 取消和超时只能在页面 / 分段边界生效；已经进入同步模型调用后不能安全强杀，UI 会显示 `CANCEL_REQUESTED`，调用返回后再落取消状态。
-- 长页重叠分段可能在边界重复文本或拆开表格行；分段信息会写入 JSON 和警告。
-- 中文、古籍、手写体、模糊公式、复杂合并单元格需要真实样本验收，不能用基准分数代替。
+- 长页重叠分段可能在边界重复文本或拆开表格行；分段信息会写入 JSON 和警告。单页 PNG 高于 `DOCSCAN_SEGMENT_HEIGHT`（默认 2200）时同样会触发分段，可用 API 的 `segment=false` 关闭。
+- 空白版面块会在 Markdown 中留下额外空行；本机样本出现 1 处。相邻小字号行（英文副标题与版本信息）可能被合并为一个文本块。
+- 中文、古籍、手写体、模糊公式、复杂合并单元格需要更多真实样本验收，不能用基准分数代替。
 - 任务元数据保存在内存中；重启后旧任务不出现在当前列表，磁盘文件仍保留在 `data/`。
 - 首版不执行方向分类、文档矫正、云 OCR 或自动模型下载。
 
@@ -130,9 +163,11 @@ docscan_lite/
   outputs.py      Markdown / JSON、表格与坐标归一化
   tasks.py        串行任务、进度、取消、重试与超时
   models.json     模型清单与许可元数据
-tests/            自动化测试
-scripts/smoke.py  开发模式 HTTP 冒烟
-docs/MODELS.md    模型与显存证据
+tests/                      自动化测试
+scripts/smoke.py            开发模式 HTTP 冒烟
+scripts/run_paddle_real.py  官方 PaddleOCR-VL 真实推理 + 显存/耗时遥测
+scripts/accept_paddle_api.py 真实服务 API 上传与结果验收
+docs/MODELS.md              模型、许可与实测显存证据
 ```
 
 ## 许可

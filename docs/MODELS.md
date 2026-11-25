@@ -8,7 +8,7 @@
 - 仓库不包含任何模型权重、LoRA、VAE、数据集或大型运行时，也不随安装包分发权重。
 - 应用不会自动下载模型。LightOnOCR 只连接用户显式启动的回环服务；PaddleOCR 只接受显式本地模型目录。
 - 无权重或无推理依赖时显示 `NOT_READY`，不生成伪造 OCR 文本。
-- 当前真实 OCR 未执行：本轮没有下载权重，也没有运行 PaddleOCR、vLLM 或模型推理。
+- 当前状态：**`MODEL_TESTED`**（2026-11-25），PaddleOCR-VL-1.6 + PP-DocLayoutV2 已在 Windows 原生 GPU 上完成单页真实推理；见「本机实测」。
 
 ## 首版模型
 
@@ -34,12 +34,19 @@
 
 以下命令会安装推理依赖；模型下载必须由用户在官方模型卡中另行决定并执行：
 
-```bash
-python -m pip install paddlepaddle-gpu==3.2.1 -i https://www.paddlepaddle.org.cn/packages/stable/cu126/
-python -m pip install -U "paddleocr[doc-parser]>=3.6.0"
+```powershell
+python -m venv .venv-real
+.venv-real\Scripts\python -m pip install paddlepaddle-gpu==3.3.1 -i https://www.paddlepaddle.org.cn/packages/stable/cu129/
+.venv-real\Scripts\python -m pip install -U "paddleocr[doc-parser]>=3.6.0"
 ```
 
-Windows 上 PP-DocLayoutV2 官方模型卡明确建议 WSL 或 Docker。应用本身可在 Windows 运行开发模式；真实 PaddleOCR-VL 验收应优先在 WSL2 / 官方支持环境进行。
+Windows 原生 GPU 路线已在本机验证通过，但有两条硬约束：
+
+1. **GPU 架构**：`paddlepaddle-gpu==3.2.1`（cu126）的 Windows 轮子只含 sm_75 / 80 / 86 / 89，RTX 50 系（sm_120）会报 `RuntimeError: Unsupported GPU architecture`。官方安装表要求 Blackwell sm_120 使用 CUDA 12.9 / 13.0 构建，实测改用 **3.3.1（cu129）** 后 `run_check` 通过。
+2. **DLL 冲突**：不要在装有 torch 的环境里继承 site-packages。torch 2.11 自带 cuDNN 9.19，paddle 3.3.1 cu129 依赖 cuDNN 9.9，同名 DLL 会触发 `WinError 127`。PaddleOCR-VL 的本地 VLM 是 Paddle 原生实现（`PaddleOCRVLForConditionalGeneration`），不需要 torch。
+3. **模型名**：v1.6 流水线默认版面模型为 `PP-DocLayoutV3`；传入 `PP-DocLayoutV2` 目录时必须同时传 `layout_detection_model_name="PP-DocLayoutV2"`，否则 `Model name mismatch`。适配层从目录元数据自动读取名称。
+
+PP-DocLayoutV2 官方模型卡仍建议 WSL 或 Docker；本机实测说明 Windows 原生在满足上述条件时可用，但不替代官方支持矩阵。
 
 ```bash
 export DOCSCAN_PADDLE_LAYOUT_DIR="/path/to/PP-DocLayoutV2"
@@ -49,7 +56,28 @@ export DOCSCAN_PADDLE_DEVICE="gpu"
 
 两个目录必须显式设置，避免官方流水线在目录为空时自动下载。首版关闭方向分类与文档矫正，只启用版面检测和 VLM 识别。
 
-## LightOnOCR-3-0.8B
+## 本机实测（2026-11-25）
+
+环境：Windows 11、Python 3.12.10、项目内 `.venv-real`（不继承系统 site-packages）、paddlepaddle-gpu 3.3.1（cu129）、paddleocr 3.7.0、paddlex 3.7.2、NVIDIA RTX 5070 Ti Laptop 12GB（sm_120，驱动 621.24 / CUDA UMD 13.5）。GPU 加载前空闲 11,944 MiB。
+
+| 项 | 值 |
+|---|---|
+| 下载工具 / endpoint | ModelScope SDK `snapshot_download`（`https://modelscope.cn`） |
+| 下载日期 | 2026-11-25 |
+| PaddleOCR-VL-1.6 目录 | 20 个文件，1,930,469,507 bytes |
+| `model.safetensors` | 1,917,255,968 bytes，SHA256 `85a479d506a11e724e7285d395c551be69f41dbc16b6342d3cacfb189aed71db` |
+| PP-DocLayoutV2 目录 | 6 个文件，213,774,395 bytes |
+| `inference.pdiparams` | 212,170,944 bytes，SHA256 `45404a84c9fdf91d7bbc94bd47ac4c03649bda84167de04c62bff4726657869a` |
+| 样本 | 原创中文 A4 文档 PNG，1654×2339 / 200 DPI，273,435 bytes，SHA256 `1db7f8af1bbba44fbe998bbd535bc938c41496d97ced8af54e9ab13cbc74a68f` |
+| 流水线 | `PaddleOCRVL(pipeline_version="v1.6", use_doc_orientation_classify=False, use_doc_unwarping=False, use_layout_detection=True)`，batch 1 |
+| 精度 | 版面 FP32 静态图；VLM **BF16**（`DocVLMLocalPredictor.dtype` 实测） |
+| 加载 / 推理 | 11.702 s / 20.919 s（同一进程三次运行 11.8–20.9 s） |
+| 峰值显存 | **8,786 MiB**（`nvidia-smi` 0.5 s 采样） |
+| 输出 | 11 个版面块（7 text、1 doc_title、1 paragraph_title、1 table、1 vision_footnote），Markdown 1,978 字符 |
+| API 验收 | 服务 `READY` → `POST /api/tasks` 202 → `SUCCEEDED` 37.764 s；Markdown 2,942 bytes、JSON 20,367 bytes；1 个 5×4 表格，无 `unparsed` |
+
+权重清单与逐文件 SHA256 落盘于 `models/weights-manifest.json`（被 `.gitignore` 忽略，不入库）。
+
 
 - 官方仓库：https://github.com/lightonai/LightOnOCR
 - 官方模型卡：https://modelscope.cn/models/lightonai/LightOnOCR-3-0.8B
@@ -102,12 +130,13 @@ export DOCSCAN_LIGHTON_MODEL="lightonai/LightOnOCR-3-0.8B"
 
 ## 显存证据边界
 
-1. **官方实测最低显存**：本轮未获得，不填写虚构值。
-2. **官方硬件调优**：PaddleOCR-VL 系列（含 1.6）文档给出 RTX 3060 的 vLLM / FastDeploy 参数；NVIDIA 官方规格确认该型号有 12GB 版本。它不是“所有 12GB 系统一定足够”的承诺，也不证明 8GB 版本可运行。
-3. **官方吞吐**：LightOnOCR 论文的 H100 80GB 效率表、PaddleOCR-VL-1.5 的 A100 吞吐表均不能外推消费级显存。
-4. **估算**：全景文档中的 6/8/12/16GB 分档只作为待测参考。
-5. **镜像体积**：PaddleOCR 的 Docker 镜像约 8GB、离线镜像约 10GB 是磁盘镜像大小，不是显存。
+1. **本机实测**：RTX 5070 Ti Laptop 12GB 单页 1654×2339，峰值 8,786 MiB。属于单机单样本观测，不是最低显存承诺。
+2. **官方实测最低显存**：本轮未获得，不填写虚构值。
+3. **官方硬件调优**：PaddleOCR-VL 系列（含 1.6）文档给出 RTX 3060 的 vLLM / FastDeploy 参数；NVIDIA 官方规格确认该型号有 12GB 版本。它不是“所有 12GB 系统一定足够”的承诺，也不证明 8GB 版本可运行。
+4. **官方吞吐**：LightOnOCR 论文的 H100 80GB 效率表、PaddleOCR-VL-1.5 的 A100 吞吐表均不能外推消费级显存。
+5. **估算**：全景文档中的 6/8/12/16GB 分档只作为待测参考。
+6. **镜像体积**：PaddleOCR 的 Docker 镜像约 8GB、离线镜像约 10GB 是磁盘镜像大小，不是显存。
 
-## 下一轮真机验收
+## 待补验收
 
-用户授权后，记录权重 SHA-256、Python / CUDA / PaddleOCR / vLLM 版本、GPU 型号与显存、页面尺寸、峰值显存、耗时和输出文件。至少覆盖中文扫描页、多栏页、复杂表格、公式、空白页与长页；未完成前状态保持 `CODE_READY_MODEL_UNTESTED`。
+已完成：中文双栏页 + 4 列 5 行表格 + 英文行的单页样本。仍未覆盖：多页 PDF、倾斜 / 低质扫描、手写体、古籍、公式、复杂合并单元格与空白页；8GB 及其他 GPU 型号未测。状态从 `MODEL_TESTED` 扩展到更广样本前，不改写为 `CODE_READY_MODEL_UNTESTED` 或全面通过。
