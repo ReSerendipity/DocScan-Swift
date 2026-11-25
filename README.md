@@ -8,18 +8,21 @@
 
 - 状态：`MODEL_TESTED`（范围：单张原创中文 A4 文档，PP-DocLayoutV2 版面检测 + PaddleOCR-VL-1.6 VLM，Windows 原生 GPU）
 - 已完成：源码、输入校验、PDF 本地渲染、长页分段、任务状态、取消 / 重试 / 超时边界、Markdown / JSON 输出。
-- 自动化测试：`36 passed`；`compileall` 与 `pip check` 通过。
+- 多页 PDF 契约已覆盖（合成双页 fixture + fake OCR）：页数、逐页渲染、Markdown 分页注释、JSON 页字段；真实模型多页识别留待 R5-B。
+- 轻档 LightOnOCR 回环假服务契约已覆盖（成功 / 空结果 / HTTP 异常 / 重定向 / 重试）；vLLM 未启动时仍为 `NOT_READY`，真实轻档链路未验收。
+- 自动化测试：`51 passed`；`compileall` 与 `pip check` 通过。
 - 开发模式 HTTP 冒烟：`PASS`，真实 Uvicorn + PNG 上传 + `NOT_READY` + 页面预览，无模型推理。
-- 真实浏览器冒烟：`PASS`，覆盖 PNG / PDF 原生文件选择、模型切换、语言 / DPI、重试、Markdown / JSON 标签与空文本边界。
+- 真实浏览器冒烟：PNG 真实模型链路 `PASS`（R4）；R5-A 准备阶段已覆盖 PNG / PDF 文件选择、页数预览、`NOT_READY` 按钮禁用与无任务创建。
 - 真实 OCR（2026-11-25，RTX 5070 Ti Laptop 12GB）：官方权重经 ModelScope 下载并校验 SHA256；页面 1654×2339 / 200 DPI；模型加载 11.7 s；版面 + VLM 推理 20.9 s；峰值显存 8,786 MiB；VLM BF16、版面 FP32。
 - 输出：11 个版面块、1 个 5×4 表格；Markdown 含中文标题、英文行与全部表格单元格，无 `unparsed`。
 - 项目 API：真实服务 `READY`，上传同一页面后任务 `SUCCEEDED`（37.8 s），Markdown / JSON 均可下载且内容校验通过。
-- 未覆盖：多页 PDF、倾斜或低质扫描、手写体、古籍、公式、复杂合并单元格、8 GB 显卡与其他 GPU 型号。
+- 未覆盖：真实模型多页 PDF、倾斜或低质扫描、手写体、古籍、公式、复杂合并单元格、8 GB 显卡与其他 GPU 型号。
 - 无权重时仍显示 `NOT_READY`，保留页面预览，不生成伪造识别文本。
 
 ## 功能
 
 - PNG / JPEG / PDF 导入；按文件签名和解析器校验，不信任扩展名。
+- 文件选择时通过 `/api/inspect` 预览页数；只读取 PDF 页数与页面尺寸，不创建任务、不渲染页面、不触发识别。
 - PDF 使用 `pypdfium2` 本地逐页渲染；记录请求 DPI、实际 DPI、页尺寸与空白页。
 - 轻档 LightOnOCR-3-0.8B / 复杂版面 PaddleOCR-VL-1.6 按需适配，不预加载推理依赖。
 - 原图与文本对照、页面列表、进度、取消、失败重试、复制与下载。
@@ -113,9 +116,17 @@ export DOCSCAN_LIGHTON_MODEL="lightonai/LightOnOCR-3-0.8B"
 .venv/Scripts/python scripts/smoke.py
 ```
 
-测试覆盖文件签名、PDF 页数与渲染失败、空白页、长页分段、表格跨度、grounding 坐标、LightOnOCR 成功 / 空结果 / HTTP 异常 / 重定向、PaddleOCR 官方结果解析、任务成功 / 未就绪 / 失败 / 取消 / 重试 / 超时，以及 API 下载和跨源写入拒绝。
+测试覆盖文件签名、PDF 页数与逐页渲染、双页 PDF 的 Markdown 分页注释与 JSON 页字段、空白页、长页分段、表格跨度、grounding 坐标、LightOnOCR 成功 / 空结果 / HTTP 异常 / 重定向 / 失败后重试 / 未启动服务 `NOT_READY`、PaddleOCR 官方结果解析、任务成功 / 未就绪 / 失败 / 取消 / 重试 / 超时、重复重试拒绝，以及 API 下载、页数预览和跨源写入拒绝。
 
 `scripts/smoke.py` 会启动真实本地 Uvicorn 服务，通过 HTTP 导入 PNG、创建任务并确认 `NOT_READY` 与页面预览；证据写入 `output/smoke-<timestamp>/`。它不运行模型推理。
+
+`scripts/browser_real.py` 支持 PNG / JPEG / PDF 输入；PNG 路径保持原有断言。`--prepare-only` 在 NOT_READY 开发模式下验证文件选择、页数预览（PDF 必带 `--expected-pages`）、开始按钮禁用与不创建任务，不触发识别。真实阶段对 PDF 额外断言任务页数与 Markdown 分页注释。
+
+```powershell
+C:/Users/Doro/APP/repository/VOSR2-Flash/.venv/Scripts/python.exe scripts/browser_real.py `
+  --prepare-only --base-url http://127.0.0.1:8874 `
+  --input results/r5a-two-page.pdf --expected-pages 2
+```
 
 真实推理与 API 验收（需要 `.venv-real` 与本地权重）：
 
@@ -146,6 +157,9 @@ JSON 顶层包含：
 ## 已知限制
 
 - 取消和超时只能在页面 / 分段边界生效；已经进入同步模型调用后不能安全强杀，UI 会显示 `CANCEL_REQUESTED`，调用返回后再落取消状态。
+- 每个任务最多派生一笔重试；需要再次重试时，应对最新失败尝试发起，避免并发创建重复任务。前端在活动任务期间禁用「开始识别」。
+- 多页 PDF 目前只有 fake OCR 契约与准备阶段页数预览；真实模型多页识别、分页质量与下载内容验收留待 R5-B。
+- 页数预览只返回前 8 页的页面尺寸，页数为完整计数；超过 `DOCSCAN_MAX_PAGES` 时前端提示并禁用开始。
 - 长页重叠分段可能在边界重复文本或拆开表格行；分段信息会写入 JSON 和警告。单页 PNG 高于 `DOCSCAN_SEGMENT_HEIGHT`（默认 2200）时同样会触发分段，可用 API 的 `segment=false` 关闭。
 - 空白版面块会在 Markdown 中留下额外空行；本机样本出现 1 处。相邻小字号行（英文副标题与版本信息）可能被合并为一个文本块。
 - 中文、古籍、手写体、模糊公式、复杂合并单元格需要更多真实样本验收，不能用基准分数代替。

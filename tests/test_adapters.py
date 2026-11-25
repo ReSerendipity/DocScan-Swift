@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import socket
 import threading
 from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -16,7 +17,7 @@ from tests.helpers import make_png, make_settings
 
 @pytest.fixture
 def lighton_server():
-    state = {"mode": "success"}
+    state = {"mode": "success", "posts": 0}
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, format, *args):
@@ -36,13 +37,25 @@ def lighton_server():
                 self.send_header("Location", "http://example.invalid/models")
                 self.end_headers()
                 return
+            if state["mode"] == "other_model":
+                self._json(200, {"data": [{"id": "other-model"}]})
+                return
             self._json(200, {"data": [{"id": "test-model"}]})
 
         def do_POST(self):
+            state["posts"] += 1
             length = int(self.headers.get("Content-Length", "0"))
             request = json.loads(self.rfile.read(length))
             assert request["model"] == "test-model"
             assert request["messages"][0]["content"][1]["text"] == "grounding"
+            if state["mode"] == "redirect_post":
+                self.send_response(302)
+                self.send_header("Location", "http://example.invalid/chat/completions")
+                self.end_headers()
+                return
+            if state["mode"] == "fail_once" and state["posts"] == 1:
+                self._json(500, {"error": "warming up"})
+                return
             if state["mode"] == "error":
                 self._json(500, {"error": "failed"})
                 return
@@ -85,6 +98,61 @@ def test_lighton_redirect_is_rejected(tmp_path: Path, lighton_server):
     status = LightOnAdapter(settings).status()
     assert status.status == "NOT_READY"
     assert "Redirects" in status.detail
+
+
+def test_lighton_retry_after_http_failure_recovers(tmp_path: Path, lighton_server):
+    base_url, state = lighton_server
+    state["mode"] = "fail_once"
+    settings = replace(make_settings(tmp_path), lighton_base_url=base_url, lighton_model="test-model")
+    adapter = LightOnAdapter(settings)
+    image = tmp_path / "page.png"
+    make_png(image)
+    assert adapter.status().status == "READY"
+    with pytest.raises(AdapterError) as captured:
+        adapter.recognize(image, {})
+    assert captured.value.details["http_status"] == 500
+    assert state["posts"] == 1
+    assert adapter.recognize(image, {}).markdown == "Hello"
+    assert state["posts"] == 2
+
+
+def test_lighton_post_redirect_is_rejected(tmp_path: Path, lighton_server):
+    base_url, state = lighton_server
+    state["mode"] = "redirect_post"
+    settings = replace(make_settings(tmp_path), lighton_base_url=base_url, lighton_model="test-model")
+    adapter = LightOnAdapter(settings)
+    image = tmp_path / "page.png"
+    make_png(image)
+    with pytest.raises(AdapterError) as captured:
+        adapter.recognize(image, {})
+    assert "Redirects" in str(captured.value)
+    assert state["posts"] == 1
+
+
+def test_lighton_unstarted_service_is_not_ready(tmp_path: Path):
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    settings = replace(
+        make_settings(tmp_path), lighton_base_url=f"http://127.0.0.1:{port}/v1"
+    )
+    adapter = LightOnAdapter(settings)
+    status = adapter.status()
+    assert status.status == "NOT_READY"
+    assert "unavailable" in status.detail.lower()
+    image = tmp_path / "page.png"
+    make_png(image)
+    with pytest.raises(AdapterError):
+        adapter.recognize(image, {})
+
+
+def test_lighton_service_without_configured_model_is_not_ready(tmp_path: Path, lighton_server):
+    base_url, state = lighton_server
+    state["mode"] = "other_model"
+    settings = replace(make_settings(tmp_path), lighton_base_url=base_url, lighton_model="test-model")
+    status = LightOnAdapter(settings).status()
+    assert status.status == "NOT_READY"
+    assert "test-model" in status.detail
 
 
 def test_lighton_endpoint_must_be_literal_loopback():

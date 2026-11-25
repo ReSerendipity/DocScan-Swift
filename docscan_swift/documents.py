@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import io
 import math
 from dataclasses import dataclass
 from pathlib import Path
@@ -50,6 +51,79 @@ def sniff_media_type(data: bytes) -> str:
     if b"%PDF-" in data[:1024]:
         return "application/pdf"
     raise InvalidFileError()
+
+
+def inspect_document(data: bytes, settings: Settings) -> dict[str, Any]:
+    media_type = sniff_media_type(data)
+    if media_type == "application/pdf":
+        try:
+            document = pypdfium2.PdfDocument(data)
+        except Exception as exc:
+            raise InvalidFileError("The PDF could not be opened.") from exc
+        try:
+            if getattr(document, "needs_pass", False):
+                raise InvalidFileError("Password-protected PDF files are not supported.")
+            page_count = len(document)
+            if page_count == 0:
+                raise InvalidFileError("The PDF has no pages.")
+            pages: list[dict[str, Any]] = []
+            for index in range(min(page_count, 8)):
+                page = None
+                try:
+                    page = document[index]
+                    width, height = page.get_size()
+                finally:
+                    if page is not None:
+                        try:
+                            page.close()
+                        except Exception:
+                            pass
+                pages.append(
+                    {
+                        "page_index": index,
+                        "page_number": index + 1,
+                        "width": round(float(width), 2),
+                        "height": round(float(height), 2),
+                    }
+                )
+            return {
+                "media_type": media_type,
+                "page_count": page_count,
+                "pages": pages,
+                "pages_truncated": page_count > len(pages),
+                "max_pages": settings.max_pages,
+                "within_page_limit": page_count <= settings.max_pages,
+            }
+        finally:
+            document.close()
+    try:
+        with Image.open(io.BytesIO(data)) as probe:
+            expected = "PNG" if media_type == "image/png" else "JPEG"
+            if probe.format != expected:
+                raise InvalidFileError("The file signature does not match a supported image.")
+            width, height = probe.size
+            if width < 1 or height < 1 or width * height > settings.max_image_pixels:
+                raise DocumentTooLargeError("The image exceeds the configured pixel limit.")
+            probe.verify()
+    except (InvalidFileError, DocumentTooLargeError):
+        raise
+    except Exception as exc:
+        raise InvalidFileError("The image could not be decoded.") from exc
+    return {
+        "media_type": media_type,
+        "page_count": 1,
+        "pages": [
+            {
+                "page_index": 0,
+                "page_number": 1,
+                "width": width,
+                "height": height,
+            }
+        ],
+        "pages_truncated": False,
+        "max_pages": settings.max_pages,
+        "within_page_limit": True,
+    }
 
 
 def _normalize_image(image: Image.Image, settings: Settings) -> Image.Image:

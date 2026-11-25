@@ -15,12 +15,14 @@ class FakeAdapter(OCRAdapter):
         ready: bool = True,
         detail: str = "Fake model is ready.",
         result: OCRResult | None = None,
+        results: list[OCRResult] | None = None,
         error: Exception | None = None,
         on_call: Callable[[], None] | None = None,
     ) -> None:
         self.ready = ready
         self.detail = detail
         self.result = result or OCRResult()
+        self.results = results or []
         self.error = error
         self.on_call = on_call
         self.calls = 0
@@ -34,4 +36,6 @@ class FakeAdapter(OCRAdapter):
             self.on_call()
         if self.error is not None:
             raise self.error
+        if self.results:
+            return self.results[min(self.calls - 1, len(self.results) - 1)]
         return self.result

@@ -4,6 +4,8 @@
   const byId = (id) => document.getElementById(id);
   const state = {
     file: null,
+    inspect: null,
+    inspectToken: 0,
     models: [],
     defaultModel: "complex",
     task: null,
@@ -78,16 +80,41 @@
     return Boolean(model && model.readiness_status === "READY");
   }
 
-  function updateStartButton() {
-    byId("startButton").disabled = !(state.file && selectedModelReady());
+  function hasActiveTask() {
+    return Boolean(state.task && activeStatuses.has(state.task.status));
   }
 
-  function setFile(file) {
+  function updateStartButton() {
+    const overPageLimit = Boolean(state.inspect && !state.inspect.within_page_limit);
+    byId("startButton").disabled =
+      !(state.file && selectedModelReady()) || hasActiveTask() || overPageLimit;
+  }
+
+  async function setFile(file) {
     if (!file) return;
     state.file = file;
+    state.inspect = null;
+    state.inspectToken += 1;
+    const token = state.inspectToken;
     byId("fileInfo").textContent = `${file.name} · ${formatBytes(file.size)}`;
     updateStartButton();
     showError("");
+    const form = new FormData();
+    form.append("file", file);
+    try {
+      const info = await api("/api/inspect", { method: "POST", body: form });
+      if (token !== state.inspectToken) return;
+      state.inspect = info;
+      byId("fileInfo").textContent = `${file.name} · ${formatBytes(file.size)} · ${info.page_count} 页`;
+      if (!info.within_page_limit) {
+        showError(`文档共 ${info.page_count} 页，超过 ${info.max_pages} 页上限。`);
+      }
+    } catch (error) {
+      if (token !== state.inspectToken) return;
+      showError(error.message);
+    } finally {
+      if (token === state.inspectToken) updateStartButton();
+    }
   }
 
   function renderModels(payload) {
@@ -251,6 +278,7 @@
     error.textContent = task.error ? `${task.error.code}: ${task.error.message}` : "";
     byId("cancelButton").hidden = !activeStatuses.has(task.status);
     byId("retryButton").hidden = !["FAILED", "CANCELLED", "NOT_READY"].includes(task.status);
+    byId("retryButton").disabled = false;
     byId("downloadMarkdown").hidden = !task.result_urls;
     byId("downloadJson").hidden = !task.result_urls;
     if (task.result_urls) {
@@ -264,10 +292,12 @@
     }
     renderPageList();
     renderPage();
+    updateStartButton();
   }
 
   async function startTask() {
-    if (!state.file || !selectedModelReady()) return;
+    if (hasActiveTask() || !state.file || !selectedModelReady()) return;
+    if (state.inspect && !state.inspect.within_page_limit) return;
     const form = new FormData();
     form.append("file", state.file);
     form.append("model", byId("modelSelect").value);
@@ -289,7 +319,7 @@
   }
 
   async function cancelTask() {
-    if (!state.task) return;
+    if (!state.task || !activeStatuses.has(state.task.status)) return;
     try {
       state.task = await api(`/api/tasks/${state.task.id}/cancel`, { method: "POST" });
       renderTask();
@@ -300,13 +330,18 @@
   }
 
   async function retryTask() {
-    if (!state.task) return;
+    if (!state.task || activeStatuses.has(state.task.status)) return;
+    if (!["FAILED", "CANCELLED", "NOT_READY"].includes(state.task.status)) return;
+    const button = byId("retryButton");
+    if (button.disabled) return;
+    button.disabled = true;
     try {
       state.task = await api(`/api/tasks/${state.task.id}/retry`, { method: "POST" });
       state.pageIndex = 0;
       renderTask();
       schedulePoll();
     } catch (error) {
+      button.disabled = false;
       toast(error.message);
     }
   }

@@ -5,7 +5,7 @@ from pathlib import Path
 import pypdfium2
 import pytest
 
-from docscan_swift.documents import prepare_document, sniff_media_type
+from docscan_swift.documents import inspect_document, prepare_document, sniff_media_type
 from docscan_swift.errors import DocumentTooLargeError, InvalidFileError, PDFRenderError
 from tests.helpers import make_pdf, make_png, make_settings
 
@@ -44,6 +44,55 @@ def test_image_pixel_limit_is_enforced_before_decode(tmp_path: Path):
             "render_dpi": 160,
             "segment_long_pages": True,
         }, settings)
+
+
+def test_two_page_pdf_renders_every_page_in_order(two_page_pdf, tmp_path: Path):
+    source = two_page_pdf["path"]
+    settings = make_settings(tmp_path)
+    task_dir = tmp_path / "task"
+    task_dir.mkdir()
+    prepared = prepare_document(source, task_dir, "application/pdf", {
+        "language_hint": "",
+        "render_dpi": 72,
+        "segment_long_pages": True,
+    }, settings)
+    assert len(prepared.pages) == 2
+    assert [page.index for page in prepared.pages] == [0, 1]
+    assert [page.image_path.name for page in prepared.pages] == ["page-0001.png", "page-0002.png"]
+    for page, size in zip(prepared.pages, two_page_pdf["sizes"]):
+        assert (page.width, page.height) == size
+        assert (round(page.source_width), round(page.source_height)) == size
+        assert page.effective_dpi == pytest.approx(72.0)
+        assert page.image_path.is_file()
+        assert page.image_path.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
+
+
+def test_inspect_reports_pdf_pages_without_rendering(two_page_pdf, tmp_path: Path):
+    settings = make_settings(tmp_path)
+    info = inspect_document(two_page_pdf["data"], settings)
+    assert info["media_type"] == "application/pdf"
+    assert info["page_count"] == 2
+    assert info["pages_truncated"] is False
+    assert info["within_page_limit"] is True
+    assert [
+        (page["page_number"], page["width"], page["height"]) for page in info["pages"]
+    ] == [(1, 240.0, 160.0), (2, 160.0, 240.0)]
+    assert not (tmp_path / "pages").exists()
+
+
+def test_inspect_flags_page_limit_without_failing(two_page_pdf, tmp_path: Path):
+    info = inspect_document(two_page_pdf["data"], make_settings(tmp_path, max_pages=1))
+    assert info["page_count"] == 2
+    assert info["max_pages"] == 1
+    assert info["within_page_limit"] is False
+
+
+def test_inspect_reports_single_image_dimensions(tmp_path: Path):
+    data = make_png(tmp_path / "single.png", (120, 80))
+    info = inspect_document(data, make_settings(tmp_path))
+    assert info["media_type"] == "image/png"
+    assert info["page_count"] == 1
+    assert info["pages"] == [{"page_index": 0, "page_number": 1, "width": 120, "height": 80}]
 
 
 def test_pdf_pages_render_and_blank_page_is_detected(tmp_path: Path):

@@ -1,6 +1,7 @@
 """DocScan-Swift 浏览器真实链路验收脚本。
 
-阶段 A（--prepare-only）只验证 NOT_READY 页面语义，不触发 OCR；
+阶段 A（--prepare-only）只验证 NOT_READY 页面语义、文件选择与页数预览，不触发 OCR；
+输入支持 PNG / JPEG / PDF（PDF 必须提供 --expected-pages）。
 真实阶段通过页面控件上传、识别、下载 Markdown 并校验内容。
 """
 
@@ -43,11 +44,28 @@ def parse_args(argv=None):
     parser.add_argument("--output-dir", default=None)
     parser.add_argument("--timeout", type=float, default=900.0, help="秒；默认 900")
     parser.add_argument(
+        "--expected-pages",
+        type=int,
+        default=None,
+        help="断言预览与任务页数；PDF 输入必填",
+    )
+    parser.add_argument(
         "--prepare-only",
         action="store_true",
         help="只验证页面状态、文件输入与按钮禁用语义，禁止触发真实任务",
     )
     return parser.parse_args(argv)
+
+
+def detect_input_kind(path: Path) -> str:
+    header = path.read_bytes()[:1024]
+    if header.startswith(b"%PDF-"):
+        return "pdf"
+    if header.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "png"
+    if header.startswith(b"\xff\xd8\xff"):
+        return "jpeg"
+    return "unknown"
 
 
 def write_json(path: Path, payload) -> None:
@@ -126,6 +144,17 @@ def validate_markdown(text: str) -> dict:
             "table": table, "contains_unparsed": unparsed, "ok": ok}
 
 
+def validate_pdf_markdown(text: str, page_count: int) -> dict:
+    found = sorted({int(number) for number in re.findall(r"<!-- Page (\d+) -->", text)})
+    expected = list(range(1, page_count + 1))
+    annotations = found == expected
+    unparsed = "unparsed" in text
+    ok = bool(text.strip()) and annotations and not unparsed
+    return {"bytes_text": len(text.encode("utf-8")), "page_annotations": annotations,
+            "pages_found": found, "pages_expected": expected,
+            "contains_unparsed": unparsed, "ok": ok}
+
+
 def main(argv=None) -> int:
     args = parse_args(argv)
     base = args.base_url.rstrip("/")
@@ -135,6 +164,16 @@ def main(argv=None) -> int:
     input_path = Path(args.input).expanduser().resolve()
     if not input_path.is_file():
         print(f"[blocked] 样本不存在：{input_path}", file=sys.stderr)
+        return 2
+    kind = detect_input_kind(input_path)
+    if kind == "unknown":
+        print(f"[blocked] 仅支持 PNG / JPEG / PDF 样本：{input_path}", file=sys.stderr)
+        return 2
+    if args.expected_pages is not None and args.expected_pages < 1:
+        print("[blocked] --expected-pages 必须是正整数", file=sys.stderr)
+        return 2
+    if kind == "pdf" and args.expected_pages is None:
+        print("[blocked] PDF 输入必须提供 --expected-pages", file=sys.stderr)
         return 2
 
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
@@ -157,14 +196,17 @@ def main(argv=None) -> int:
         "complex_notready_visible": False,
         "complex_ready_visible": False,
         "file_upload_preview": False,
+        "page_count_preview": False,
         "start_disabled_in_not_ready": False,
         "no_job_created": False,
         "no_third_party_requests": False,
         "screenshots_valid": False,
         "real_job_started": False,
         "terminal_success": False,
+        "page_count_matches": False,
         "result_visible": False,
         "download_nonempty": False,
+        "markdown_page_annotations": False,
         "artifact_valid": False,
         "no_demo": False,
     }
@@ -243,8 +285,8 @@ def main(argv=None) -> int:
         checks["model_list_loaded"] = len(option_texts) >= 2 and any(
             "PaddleOCR-VL-1.6" in text for text in option_texts
         )
-        checks["complex_notready_visible"] = "NOT_READY" in model_text
-        checks["complex_ready_visible"] = "READY · PaddlePaddle" in model_text
+        checks["complex_notready_visible"] = "NOT_READY · PaddlePaddle" in model_text
+        checks["complex_ready_visible"] = bool(re.search(r"(?<!NOT_)READY · PaddlePaddle", model_text))
         checks["no_demo"] = "DEMO" not in body_text
 
         no_overflow = layout["scrollWidth"] <= layout["innerWidth"] + 1
@@ -262,6 +304,13 @@ def main(argv=None) -> int:
         )
         file_info = page.locator("#fileInfo").inner_text()
         checks["file_upload_preview"] = input_path.name in file_info
+        if args.expected_pages is not None:
+            page.wait_for_function(
+                f"document.getElementById('fileInfo').textContent.indexOf('{args.expected_pages} 页') !== -1",
+                timeout=30_000,
+            )
+            file_info = page.locator("#fileInfo").inner_text()
+            checks["page_count_preview"] = f"{args.expected_pages} 页" in file_info
 
         if args.prepare_only:
             checks["start_disabled_in_not_ready"] = page.locator("#startButton").is_disabled()
@@ -282,6 +331,12 @@ def main(argv=None) -> int:
                 timeout=int(args.timeout * 1000),
             )
             checks["terminal_success"] = True
+            if args.expected_pages is not None:
+                page.wait_for_function(
+                    f"document.getElementById('pageCount').textContent === '{args.expected_pages}'",
+                    timeout=60_000,
+                )
+                checks["page_count_matches"] = True
             page.wait_for_function(
                 "document.getElementById('downloadMarkdown').hidden === false",
                 timeout=60_000,
@@ -298,7 +353,11 @@ def main(argv=None) -> int:
             size = target.stat().st_size
             checks["download_nonempty"] = size > 0
             text = target.read_text(encoding="utf-8", errors="replace")
-            md = validate_markdown(text)
+            if kind == "pdf":
+                md = validate_pdf_markdown(text, args.expected_pages)
+                checks["markdown_page_annotations"] = md["page_annotations"]
+            else:
+                md = validate_markdown(text)
             artifacts = {"file": target.name, "bytes": size, "sha256": sha256_file(target),
                          "markdown": md}
             checks["artifact_valid"] = md["ok"]
@@ -319,9 +378,15 @@ def main(argv=None) -> int:
     if args.prepare_only:
         required = ["status_not_ready", "model_list_loaded", "complex_notready_visible",
                     "file_upload_preview", "start_disabled_in_not_ready", "no_job_created"]
+        if args.expected_pages is not None:
+            required.append("page_count_preview")
     else:
         required = ["status_ready", "complex_ready_visible", "no_demo", "file_upload_preview", "real_job_started",
                     "terminal_success", "result_visible", "download_nonempty", "artifact_valid"]
+        if args.expected_pages is not None:
+            required += ["page_count_preview", "page_count_matches"]
+        if kind == "pdf":
+            required.append("markdown_page_annotations")
     ok = (error_msg == "" and all(checks[k] for k in required)
           and checks["screenshots_valid"] and checks["no_third_party_requests"])
 
@@ -334,7 +399,8 @@ def main(argv=None) -> int:
         "prepare_only": bool(args.prepare_only),
         "browser": {"channel": "msedge", "headless": True, "viewport": VIEWPORT},
         "input": {"path": str(input_path), "bytes": input_path.stat().st_size,
-                  "sha256": sha256_file(input_path)},
+                  "sha256": sha256_file(input_path), "kind": kind,
+                  "expected_pages": args.expected_pages},
         "checks": checks,
         "artifacts": artifacts,
         "screenshots": screenshots,
@@ -348,6 +414,8 @@ def main(argv=None) -> int:
         "base_url": base,
         "port": port,
         "duration_s": round(time.time() - t0, 2),
+        "input_kind": kind,
+        "expected_pages": args.expected_pages,
         "status_payload": status_payload,
         "layout": layout,
         "requests": len(network),

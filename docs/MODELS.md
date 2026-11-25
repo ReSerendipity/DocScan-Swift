@@ -8,7 +8,7 @@
 - 仓库不包含任何模型权重、LoRA、VAE、数据集或大型运行时，也不随安装包分发权重。
 - 应用不会自动下载模型。LightOnOCR 只连接用户显式启动的回环服务；PaddleOCR 只接受显式本地模型目录。
 - 无权重或无推理依赖时显示 `NOT_READY`，不生成伪造 OCR 文本。
-- 当前状态：**`MODEL_TESTED`**（2026-11-25），PaddleOCR-VL-1.6 + PP-DocLayoutV2 已在 Windows 原生 GPU 上完成单页真实推理；见「本机实测」。
+- 当前状态：**`MODEL_TESTED`**（2026-11-25），PaddleOCR-VL-1.6 + PP-DocLayoutV2 已在 Windows 原生 GPU 上完成单页真实推理；轻档 LightOnOCR 仍为契约测试，真实链路未验收；见「本机实测」。
 
 ## 首版模型
 
@@ -101,6 +101,8 @@ vllm serve lightonai/LightOnOCR-3-0.8B \
 export DOCSCAN_LIGHTON_BASE_URL="http://127.0.0.1:8010/v1"
 export DOCSCAN_LIGHTON_MODEL="lightonai/LightOnOCR-3-0.8B"
 ```
+
+R5-A（2026-11-25）已补本地回环假服务契约测试：成功、空结果、HTTP 500、GET / POST 重定向拒绝、失败后调用方重试成功，以及 vLLM 未启动时适配层与任务层均为 `NOT_READY`、不生成识别文本。本机未启动 vLLM，也未下载轻档权重；真实 LightOnOCR 推理链路仍未验收。
 
 只接受字面回环 IP，拒绝远程地址、URL 凭据和重定向，避免把本地文档发送到云 OCR。Windows 原生 vLLM 支持不能假定；按官方依赖矩阵选择 WSL2 / Linux 或兼容环境。
 

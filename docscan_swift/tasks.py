@@ -91,6 +91,7 @@ class TaskManager:
         self.tasks_dir.mkdir(parents=True, exist_ok=True)
         self._tasks: dict[str, TaskRecord] = {}
         self._lock = threading.RLock()
+        self._retry_children: dict[str, str] = {}
         self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="docscan-task")
 
     @staticmethod
@@ -189,24 +190,29 @@ class TaskManager:
         return record.view()
 
     def retry(self, task_id: str) -> dict[str, Any]:
-        previous = self.get(task_id)
-        if previous["status"] not in {"FAILED", "CANCELLED", "NOT_READY"}:
-            raise TaskStateError("Only failed, cancelled, or not-ready tasks can be retried.")
+        # Each task may spawn at most one retry; retry the failed attempt itself for another pass.
         with self._lock:
             record = self._tasks.get(task_id)
-        if record is None:
-            raise TaskNotFoundError()
-        return self.create(
-            record.source_path.read_bytes(),
-            previous["source_name"],
-            previous["media_type"],
-            previous["model"],
-            language_hint=previous["language_hint"],
-            render_dpi=previous["render_dpi"],
-            segment_long_pages=previous["segment_long_pages"],
-            retry_of=task_id,
-            attempt=previous["attempt"] + 1,
-        )
+            if record is None:
+                raise TaskNotFoundError()
+            previous = record.view()
+            if previous["status"] not in {"FAILED", "CANCELLED", "NOT_READY"}:
+                raise TaskStateError("Only failed, cancelled, or not-ready tasks can be retried.")
+            if task_id in self._retry_children:
+                raise TaskStateError("This task already has a retry attempt.")
+            child = self.create(
+                record.source_path.read_bytes(),
+                previous["source_name"],
+                previous["media_type"],
+                previous["model"],
+                language_hint=previous["language_hint"],
+                render_dpi=previous["render_dpi"],
+                segment_long_pages=previous["segment_long_pages"],
+                retry_of=task_id,
+                attempt=previous["attempt"] + 1,
+            )
+            self._retry_children[task_id] = child["id"]
+            return child
 
     def page_path(self, task_id: str, page_index: int) -> Path:
         task = self.get(task_id)

@@ -12,7 +12,7 @@ from fastapi.staticfiles import StaticFiles
 
 from docscan_swift.adapters import LightOnAdapter, PaddleAdapter
 from docscan_swift.config import ROOT, Settings
-from docscan_swift.documents import sniff_media_type
+from docscan_swift.documents import inspect_document, sniff_media_type
 from docscan_swift.errors import DocScanError, DocumentTooLargeError, InvalidRequestError
 from docscan_swift.models import get_model, load_manifest
 from docscan_swift.tasks import TaskManager
@@ -92,6 +92,15 @@ def create_app(settings: Settings | None = None, manager: TaskManager | None = N
             payload.append({**model, "readiness_status": readiness.status, "readiness_detail": readiness.detail})
         return {"default_model": manifest["default_model"], "weights_included": False, "models": payload}
 
+    @app.post("/api/inspect")
+    async def inspect(file: UploadFile = File(...)):
+        data = await file.read(settings.max_upload_bytes + 1)
+        if len(data) > settings.max_upload_bytes:
+            raise DocumentTooLargeError()
+        payload = inspect_document(data, settings)
+        payload["source_name"] = Path(file.filename or "document").name[:255]
+        return payload
+
     @app.post("/api/tasks", status_code=202)
     async def create_task(
         file: UploadFile = File(...),
@@ -134,7 +143,7 @@ def create_app(settings: Settings | None = None, manager: TaskManager | None = N
     async def cancel_task(task_id: str):
         return manager.cancel(task_id)
 
-    @app.post("/api/tasks/{task_id}/retry")
+    @app.post("/api/tasks/{task_id}/retry", status_code=202)
     async def retry_task(task_id: str):
         return manager.retry(task_id)
 
