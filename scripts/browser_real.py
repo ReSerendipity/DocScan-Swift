@@ -64,13 +64,66 @@ def validate_screenshot(path: Path, viewport: dict) -> dict:
     return {"file": path.name, "size": list(image.size), "stddev": round(stddev, 2), "ok": ok}
 
 
+TABLE_HEADERS = ("指标", "季度计划", "季度实际", "偏差")
+TABLE_VALUES = ("91.2", "2.1", "-6.8%", "1.2")
+TABLE_SHAPE = (5, 4)
+
+
+def _html_tables(text: str) -> list[list[list[str]]]:
+    tables = []
+    for table_html in re.findall(r"<table\b[^>]*>(.*?)</table>", text, re.I | re.S):
+        rows = []
+        for row_html in re.findall(r"<tr\b[^>]*>(.*?)</tr>", table_html, re.I | re.S):
+            cells = [re.sub(r"<[^>]+>", "", cell).replace("&nbsp;", " ").strip()
+                     for cell in re.findall(r"<t[dh]\b[^>]*>(.*?)</t[dh]>", row_html, re.I | re.S)]
+            if cells:
+                rows.append(cells)
+        if rows:
+            tables.append(rows)
+    return tables
+
+
+def _pipe_table(text: str) -> list[list[str]]:
+    rows = []
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not stripped.startswith("|"):
+            continue
+        cells = [cell.strip() for cell in stripped.strip("|").split("|")]
+        if all(set(cell) <= set("-: ") for cell in cells):
+            continue
+        rows.append(cells)
+    return rows
+
+
+def _validate_table(text: str) -> dict:
+    tables = _html_tables(text)
+    pipe_rows = _pipe_table(text)
+    if tables:
+        rows = max(tables, key=len)
+    elif pipe_rows:
+        rows = pipe_rows
+    else:
+        rows = []
+    cells = [cell for row in rows for cell in row]
+    joined = " ".join(cells)
+    shape_ok = len(rows) == TABLE_SHAPE[0] and all(len(row) == TABLE_SHAPE[1] for row in rows)
+    headers_ok = all(header in joined for header in TABLE_HEADERS)
+    values_ok = all(value in joined for value in TABLE_VALUES)
+    return {"rows": len(rows), "cols": len(rows[0]) if rows else 0,
+            "cells": len(cells), "shape_5x4": shape_ok,
+            "key_headers": headers_ok, "key_values": values_ok}
+
+
 def validate_markdown(text: str) -> dict:
     chinese = re.search(r"[\u4e00-\u9fff]", text) is not None
-    table_rows = [line for line in text.splitlines() if line.strip().startswith("|")]
+    english = re.search(r"[A-Za-z]{2,}", text) is not None
+    table = _validate_table(text)
     unparsed = "unparsed" in text
-    ok = bool(text.strip()) and chinese and len(table_rows) >= 2 and not unparsed
-    return {"bytes_text": len(text.encode("utf-8")), "chinese": chinese,
-            "table_rows": len(table_rows), "contains_unparsed": unparsed, "ok": ok}
+    ok = (bool(text.strip()) and chinese and english and table["shape_5x4"]
+          and table["key_headers"] and table["key_values"] and not unparsed)
+    return {"bytes_text": len(text.encode("utf-8")), "chinese": chinese, "english": english,
+            "table": table, "contains_unparsed": unparsed, "ok": ok}
 
 
 def main(argv=None) -> int:
@@ -102,6 +155,7 @@ def main(argv=None) -> int:
         "status_not_ready": False,
         "model_list_loaded": False,
         "complex_notready_visible": False,
+        "complex_ready_visible": False,
         "file_upload_preview": False,
         "start_disabled_in_not_ready": False,
         "no_job_created": False,
@@ -190,6 +244,7 @@ def main(argv=None) -> int:
             "PaddleOCR-VL-1.6" in text for text in option_texts
         )
         checks["complex_notready_visible"] = "NOT_READY" in model_text
+        checks["complex_ready_visible"] = "READY · PaddlePaddle" in model_text
         checks["no_demo"] = "DEMO" not in body_text
 
         no_overflow = layout["scrollWidth"] <= layout["innerWidth"] + 1
@@ -265,7 +320,7 @@ def main(argv=None) -> int:
         required = ["status_not_ready", "model_list_loaded", "complex_notready_visible",
                     "file_upload_preview", "start_disabled_in_not_ready", "no_job_created"]
     else:
-        required = ["status_ready", "no_demo", "file_upload_preview", "real_job_started",
+        required = ["status_ready", "complex_ready_visible", "no_demo", "file_upload_preview", "real_job_started",
                     "terminal_success", "result_visible", "download_nonempty", "artifact_valid"]
     ok = (error_msg == "" and all(checks[k] for k in required)
           and checks["screenshots_valid"] and checks["no_third_party_requests"])
