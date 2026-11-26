@@ -52,6 +52,18 @@ def test_frontend_and_tauri_commands_are_wired() -> None:
     assert 'bridge.invoke("download_and_install", { info: updateInfo })' in html
 
 
+def test_install_entry_revalidates_tampered_asset_list() -> None:
+    updater = read("desktop/src-tauri/src/updater.rs")
+    production = updater.split("#[cfg(test)]", 1)[0]
+    assert "fn validate_assets(version: &str, assets: &[UpdateAsset]) -> Result<()>" in production
+    assert 'asset.url.starts_with("https://")' in production
+    assert "validate_assets(&info.version, &info.assets)" in production
+    assert "资产集含未知文件" in production
+    assert "数据分卷断号" in production
+    assert "资产集必须且只能有唯一完整安装包" in production
+    assert "资产集必须且只能有唯一 {SUMS_NAME}" in production
+
+
 def test_ci_workflow_uses_full_installer_and_app_pid() -> None:
     workflow = read(".github/workflows/verify-relaunch.yml")
     assert "DocScan-Swift-Setup-v$ver.exe" in workflow

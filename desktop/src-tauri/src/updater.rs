@@ -95,12 +95,66 @@ fn volume_number(name: &str) -> Option<u32> {
     suffix.parse::<u32>().ok()
 }
 
-/// 只认「唯一 Setup + 001..NNN 连续分卷 + SHA256SUMS」这一套完整资产。
+/// 资产清单的唯一真源校验：`resolve_assets` 与安装入口共用同一套规则。
+///
+/// - 版本必须是三段数字；
+/// - 必须且只能有一个 `<App>-Setup-v<version>.exe` 与一个 `SHA256SUMS`；
+/// - 数据分卷必须从 `.001` 起连续、无断号；
+/// - 不允许未知资产名（含路径分隔符），下载地址必须是 https。
+fn validate_assets(version: &str, assets: &[UpdateAsset]) -> Result<()> {
+    if parse_version(version).is_none() {
+        return Err(anyhow!("更新版本号不是合法的三段版本：{version}"));
+    }
+    let wanted_setup = asset_name(version);
+    let mut setup_count = 0usize;
+    let mut sums_count = 0usize;
+    let mut volume_numbers: Vec<(u32, &str)> = Vec::new();
+    for asset in assets {
+        if !asset.url.starts_with("https://") {
+            return Err(anyhow!(
+                "{} 的下载地址不是 https：{}",
+                asset.name,
+                asset.url
+            ));
+        }
+        if asset.name == wanted_setup {
+            setup_count += 1;
+        } else if asset.name == SUMS_NAME {
+            sums_count += 1;
+        } else if let Some(number) = volume_number(&asset.name) {
+            volume_numbers.push((number, asset.name.as_str()));
+        } else {
+            return Err(anyhow!("资产集含未知文件：{}", asset.name));
+        }
+    }
+    if setup_count != 1 {
+        return Err(anyhow!(
+            "资产集必须且只能有唯一完整安装包 {wanted_setup}（实际 {setup_count} 个）"
+        ));
+    }
+    if sums_count != 1 {
+        return Err(anyhow!(
+            "资产集必须且只能有唯一 {SUMS_NAME}（实际 {sums_count} 个）"
+        ));
+    }
+    if volume_numbers.is_empty() {
+        return Err(anyhow!("资产集缺少数据分卷 {DATA_PREFIX}001..NNN"));
+    }
+    volume_numbers.sort_by_key(|(number, _)| *number);
+    for (index, (number, name)) in volume_numbers.iter().enumerate() {
+        let expected = index as u32 + 1;
+        if *number != expected {
+            return Err(anyhow!(
+                "数据分卷断号：期望 {DATA_PREFIX}{expected:03}，实际 {name}"
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// 从 Release 提取唯一完整资产集；无关资产（旧 Setup、增量 zip）忽略，不回退。
 fn resolve_assets(release: &GhRelease) -> Result<UpdateInfo> {
     let version = release.tag_name.trim().trim_start_matches('v').to_string();
-    if parse_version(&version).is_none() {
-        return Err(anyhow!("Release tag 不是合法版本号：{}", release.tag_name));
-    }
     let wanted_setup = asset_name(&version);
 
     let mut setup: Vec<UpdateAsset> = Vec::new();
@@ -121,37 +175,13 @@ fn resolve_assets(release: &GhRelease) -> Result<UpdateInfo> {
         }
     }
 
-    if setup.len() != 1 {
-        return Err(anyhow!(
-            "Release 必须且只能有唯一完整安装包 {wanted_setup}（实际 {} 个）",
-            setup.len()
-        ));
-    }
-    if sums.len() != 1 {
-        return Err(anyhow!(
-            "Release 必须且只能有唯一 {SUMS_NAME}（实际 {} 个）",
-            sums.len()
-        ));
-    }
-    if volumes.is_empty() {
-        return Err(anyhow!("Release 缺少数据分卷 {DATA_PREFIX}001..NNN"));
-    }
-
     volumes.sort_by_key(|(number, _)| *number);
-    for (index, (number, asset)) in volumes.iter().enumerate() {
-        let expected = index as u32 + 1;
-        if *number != expected {
-            return Err(anyhow!(
-                "数据分卷断号：期望 {DATA_PREFIX}{expected:03}，实际 {}",
-                asset.name
-            ));
-        }
-    }
-
     let mut assets = Vec::with_capacity(volumes.len() + 2);
-    assets.push(setup.remove(0));
+    assets.append(&mut setup);
     assets.extend(volumes.into_iter().map(|(_, asset)| asset));
-    assets.push(sums.remove(0));
+    assets.append(&mut sums);
+    validate_assets(&version, &assets)?;
+
     let total_bytes = assets.iter().map(|asset| asset.size).sum();
     Ok(UpdateInfo {
         current: env!("CARGO_PKG_VERSION").to_string(),
@@ -355,18 +385,12 @@ fn launch_installer(exe: &Path) -> Result<()> {
 }
 
 /// 下载全量资产 → 逐文件校验 → 发完事件 → 启动安装器（`/S /RELAUNCH`）→ 退出本进程。
+///
+/// 前端回传的资产集不可信：安装入口必须按与 `resolve_assets` 相同的规则重新校验，
+/// 防止被篡改成缺卷、夹带未知文件或 http/file 下载源。
 #[tauri::command]
 pub fn download_and_install(app: AppHandle, info: UpdateInfo) -> Result<(), String> {
-    if parse_version(&info.version).is_none() {
-        return Err(format!("更新版本号非法：{}", info.version));
-    }
-    if info
-        .assets
-        .iter()
-        .any(|asset| asset.name.contains('/') || asset.name.contains('\\'))
-    {
-        return Err("更新资产名含路径分隔符，拒绝写入".to_string());
-    }
+    validate_assets(&info.version, &info.assets).map_err(|e| format!("{e}"))?;
     let dir = version_dir(&updates_root(), &info.version);
     std::fs::create_dir_all(&dir)
         .map_err(|e| format!("创建更新目录 {} 失败：{e}", dir.display()))?;
@@ -439,6 +463,25 @@ mod tests {
         dir
     }
 
+    fn https_asset(name: &str, size: u64) -> UpdateAsset {
+        UpdateAsset {
+            name: name.to_string(),
+            url: format!("https://x/{name}"),
+            size,
+        }
+    }
+
+    /// 安装入口可直接收到的「完整资产集」样例（3 卷，便于制造断号）。
+    fn complete_assets() -> Vec<UpdateAsset> {
+        vec![
+            https_asset("DocScan-Swift-Setup-v0.2.0.exe", 11),
+            https_asset("DocScan-Swift-Data.7z.001", 22),
+            https_asset("DocScan-Swift-Data.7z.002", 33),
+            https_asset("DocScan-Swift-Data.7z.003", 44),
+            https_asset("SHA256SUMS", 55),
+        ]
+    }
+
     #[test]
     fn installer_args_include_silent_and_relaunch() {
         assert_eq!(installer_args(), vec!["/S", "/RELAUNCH"]);
@@ -474,6 +517,55 @@ mod tests {
         assert_eq!(info.version, "0.2.0");
         assert_eq!(info.notes, "notes");
         assert_eq!(info.total_bytes, 11 + 22 + 33 + 44);
+    }
+
+    #[test]
+    fn validate_accepts_complete_asset_list() {
+        assert!(validate_assets("0.2.0", &complete_assets()).is_ok());
+    }
+
+    #[test]
+    fn validate_rejects_tampered_list_missing_a_volume() {
+        let mut assets = complete_assets();
+        assets.retain(|asset| asset.name != "DocScan-Swift-Data.7z.002");
+        let error = validate_assets("0.2.0", &assets).unwrap_err();
+        assert!(error.to_string().contains("断号"), "{error}");
+    }
+
+    #[test]
+    fn validate_rejects_tampered_list_with_unknown_file() {
+        let mut assets = complete_assets();
+        assets.push(https_asset("DocScan-Swift-Data.7z.001/../payload.exe", 1));
+        let error = validate_assets("0.2.0", &assets).unwrap_err();
+        assert!(error.to_string().contains("未知文件"), "{error}");
+
+        let mut assets = complete_assets();
+        assets.push(https_asset("app-v0.2.0.zip", 1));
+        let error = validate_assets("0.2.0", &assets).unwrap_err();
+        assert!(error.to_string().contains("未知文件"), "{error}");
+    }
+
+    #[test]
+    fn validate_rejects_non_https_urls() {
+        for url in ["http://x/setup.exe", "file:///C:/tmp/setup.exe"] {
+            let mut assets = complete_assets();
+            assets[0].url = url.to_string();
+            let error = validate_assets("0.2.0", &assets).unwrap_err();
+            assert!(error.to_string().contains("https"), "{url}: {error}");
+        }
+    }
+
+    #[test]
+    fn validate_requires_unique_setup_and_manifest() {
+        let mut assets = complete_assets();
+        assets.push(https_asset(SUMS_NAME, 1));
+        let error = validate_assets("0.2.0", &assets).unwrap_err();
+        assert!(error.to_string().contains(SUMS_NAME), "{error}");
+
+        let mut assets = complete_assets();
+        assets.push(https_asset("DocScan-Swift-Setup-v0.2.0.exe", 1));
+        let error = validate_assets("0.2.0", &assets).unwrap_err();
+        assert!(error.to_string().contains("完整安装包"), "{error}");
     }
 
     #[test]
