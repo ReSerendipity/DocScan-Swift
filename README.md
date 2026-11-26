@@ -10,7 +10,8 @@
 - 已完成：源码、输入校验、PDF 本地渲染、长页分段、任务状态、取消 / 重试 / 超时边界、Markdown / JSON 输出。
 - 多页 PDF 契约已覆盖（合成双页 fixture + fake OCR）：页数、逐页渲染、Markdown 分页注释、JSON 页字段；真实模型多页识别留待 R5-B。
 - 轻档 LightOnOCR 回环假服务契约已覆盖（成功 / 空结果 / HTTP 异常 / 重定向 / 重试）；vLLM 未启动时仍为 `NOT_READY`，真实轻档链路未验收。
-- 自动化测试：`51 passed`；`compileall` 与 `pip check` 通过。
+- 自动化测试：`105 passed`（含 CLI / 更新契约 / 真实服务复用测试）；`compileall` 与 `pip check` 通过。
+- 真实 OCR 已扩展至双页 PDF：`EXIT=0`、75.5 s、峰值显存 9,801 MiB、两页均 SUCCEEDED、12/12 表格单元格、无 `unparsed`；详见 [docs/CLI_SMOKE.md](docs/CLI_SMOKE.md)。
 - 开发模式 HTTP 冒烟：`PASS`，真实 Uvicorn + PNG 上传 + `NOT_READY` + 页面预览，无模型推理。
 - 真实浏览器冒烟：PNG 真实模型链路 `PASS`（R4）；R5-A 准备阶段已覆盖 PNG / PDF 文件选择、页数预览、`NOT_READY` 按钮禁用与无任务创建。
 - 真实 OCR（2026-11-25，RTX 5070 Ti Laptop 12GB）：官方权重经 ModelScope 下载并校验 SHA256；页面 1654×2339 / 200 DPI；模型加载 11.7 s；版面 + VLM 推理 20.9 s；峰值显存 8,786 MiB；VLM BF16、版面 FP32。
@@ -44,6 +45,46 @@ python -m venv .venv
 打开 `http://127.0.0.1:8765`。可用 `--port` 更换端口；服务地址仍固定为回环。
 
 任务文件和结果写入项目内 `data/`，已被 `.gitignore` 排除。可用 `DOCSCAN_DATA_DIR` 改到其他本机目录。
+
+## 命令行（CLI）
+
+桌面安装器会把 `docscan` 注册到当前用户 PATH；安装包内使用自带 runtime，无需用户安装 Python。源码直跑：
+
+```bash
+python docscan_swift/cli.py --help
+python -m docscan_swift.cli models list --json
+```
+
+常用示例：
+
+```bash
+docscan inspect scan.pdf --json
+docscan tasks submit scan.pdf --model complex -o output --json
+docscan tasks list --json
+docscan tasks get <task_id> --json
+docscan tasks cancel <task_id> --json
+docscan tasks retry <task_id> --json
+docscan pages image <task_id> 0 -o output --json
+docscan download <task_id> markdown -o output --json
+docscan models list --json
+docscan model status --json
+docscan engines list --json
+docscan batch resume --limit 10 --json
+docscan serve --port 8765
+docscan system health --json
+docscan system gpu --json
+```
+
+- 全局开关 `--json` / `--server` / `--data-dir` / `--no-remote` / `--verbose` 可出现在子命令前后任意位置；`--json` 时 stdout 只有一行严格 JSON，其余输出走 stderr。
+- 退出码：`0` 成功 / `1` 运行时错误 / `2` 用法错误 / `3` 未就绪（缺权重、外部 vLLM 未启动）。
+- `tasks submit` 默认等待终态；`--no-wait` 派生独立 worker 立即返回任务 id。跨进程状态从 `data/tasks/<id>/task.json` 读取，`tasks cancel` 写 `cancel.flag` 让运行中的任务在下一个边界中止。
+- `inspect` / `tasks` / `pages` / `download` / `batch` 会优先复用常驻服务（显式 URL > `DOCSCAN_CLI_SERVER` > `data/.server_port`）；`--no-remote` 强制直调，远端异常一律回落同引擎直调。
+- 模型 id 严格校验；`light` 未就绪默认不跨引擎回落，显式 `--allow-fallback` 才切到 `complex` 并在结果里标记 `engine_fallback`。
+- 方案与取舍见 [docs/ADR-CLI.md](docs/ADR-CLI.md)；复用 KPI 与真实 OCR 冒烟见 [docs/CLI_SMOKE.md](docs/CLI_SMOKE.md)。
+
+## 桌面更新
+
+客户端「检查更新」与官网下载共用同一个完整 NSIS 安装包，下载后校验 `SHA256SUMS`，以 `/S /RELAUNCH` 静默安装并由安装器自动重启应用；不维护增量包第二套资产。详见 [docs/UPDATE_ROUTE.md](docs/UPDATE_ROUTE.md)。
 
 ## 无模型开发模式
 

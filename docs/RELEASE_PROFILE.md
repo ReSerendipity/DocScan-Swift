@@ -66,7 +66,14 @@
 - 静默 `/S`：默认**保留**用户数据（模型/数据/日志），只删程序目录与快捷方式/注册表。
 - 交互卸载：询问「是否保留用户数据」，默认保留；选择删除才移除 `%LOCALAPPDATA%\DocScan-Swift`。绝不静默删模型。
 
-## 5. 产物
+## 5. CLI 与更新路线（R6 增补）
+
+- 全局命令 `docscan`：安装器把 `$INSTDIR\docscan.cmd` 注册到 HKCU `Environment\Path`，卸载时精确移除；shim 调 `<InstallDir>\app\runtime\python.exe <InstallDir>\app\docscan_swift\cli.py`。
+- 端口文件：服务启动写 `<data_dir>/.server_port`（纯数字），退出清理；CLI 探测 `/api/health` 后才使用，2 秒短超时。
+- CLI 子命令：`inspect / tasks / pages / download / models / model / engines / batch / serve / system`；退出码 0/1/2/3，JSON 输出为 `Result` 信封。
+- 更新：单一完整包资产 `DocScan-Swift-Setup-v<version>.exe`，`/S /RELAUNCH` 补自更新第 7 步；不做增量回退。详见 `docs/UPDATE_ROUTE.md`。
+
+## 6. 产物
 
 | 文件 | 说明 |
 | --- | --- |
