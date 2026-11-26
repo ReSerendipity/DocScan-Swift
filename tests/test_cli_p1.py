@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import threading
+import time
 from pathlib import Path
 
 from docscan_swift import cli_service
@@ -48,7 +49,12 @@ def test_tasks_list_get_cancel_retry_are_cross_process(
     tmp_path: Path, monkeypatch, capsys
 ) -> None:
     monkeypatch.setenv("DOCSCAN_DATA_DIR", str(tmp_path / "data"))
-    monkeypatch.setattr(cli_service, "build_adapters", lambda settings: _fake_adapters())
+    gate = threading.Event()
+    adapter = FakeAdapter(on_call=lambda: gate.wait(5.0))
+    monkeypatch.setattr(
+        cli_service, "build_adapters",
+        lambda settings: {"complex": adapter, "light": FakeAdapter()},
+    )
 
     def _inline_async(params):
         view = cli_service.submit_task_sync(params)
@@ -69,6 +75,11 @@ def test_tasks_list_get_cancel_retry_are_cross_process(
     cancelled = json.loads(capsys.readouterr().out)["data"]
     assert cancelled["cancel_requested"] is True
     assert (tmp_path / "data" / "tasks" / task_id / "cancel.flag").is_file()
+    gate.set()
+    for _ in range(100):
+        if cli_service.load_task_view(task_id).get("status") in cli_service.TERMINAL_STATUSES:
+            break
+        time.sleep(0.05)
 
     assert main(["tasks", "retry", task_id, "--json"]) == 0
     child = json.loads(capsys.readouterr().out)["data"]

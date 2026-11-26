@@ -149,6 +149,27 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _remote_result(
+    global_args: dict[str, Any],
+    label: str,
+    call,
+) -> Result | None:
+    """远端优先；发现失败或契约不符返回 None，由调用方回落直调。"""
+    if global_args.get("--no-remote"):
+        return None
+    from docscan_swift.cli_remote import RemoteUnavailable
+    from docscan_swift.cli_service import discover_server_url
+
+    base = discover_server_url(explicit=global_args.get("--server"))
+    if base is None:
+        return None
+    try:
+        return Result.success_result(call(base), command=label)
+    except RemoteUnavailable as exc:
+        logging.getLogger().warning("远端调用失败，回落直调：%s", exc)
+        return None
+
+
 def _dispatch(args: argparse.Namespace, global_args: dict[str, Any], as_json: bool) -> Result:
     """按阶段逐步接入：P0 首批命令走 service layer。"""
     command = args.command
@@ -156,8 +177,14 @@ def _dispatch(args: argparse.Namespace, global_args: dict[str, Any], as_json: bo
     label = f"{command} {action}".strip()
 
     if command == "inspect":
-        from docscan_swift.cli_service import inspect_file
+        from docscan_swift.cli_remote import inspect as remote_inspect
+        from docscan_swift.cli_service import inspect_file, require_path
 
+        remote = _remote_result(
+            global_args, label, lambda base: remote_inspect(base, require_path(args.file, "输入文件"))
+        )
+        if remote is not None:
+            return remote
         return Result.success_result(inspect_file(args.file), command=label)
 
     if command == "models" and action == "list":
@@ -214,32 +241,63 @@ def _dispatch(args: argparse.Namespace, global_args: dict[str, Any], as_json: bo
             "output_dir": args.output_dir,
             "allow_fallback": args.allow_fallback,
         }
+        from docscan_swift.cli_service import remote_submit
+
+        remote = _remote_result(global_args, label, lambda base: remote_submit(base, params))
+        if remote is not None:
+            return remote
         data = submit_task_sync(params) if args.wait else submit_task_async(params)
         return Result.success_result(data, command=label)
 
     if command == "tasks" and action == "get":
+        from docscan_swift.cli_remote import tasks_get
         from docscan_swift.cli_service import load_task_view
 
+        remote = _remote_result(global_args, label, lambda base: tasks_get(base, args.task_id))
+        if remote is not None:
+            return remote
         return Result.success_result(load_task_view(args.task_id), command=label)
 
     if command == "tasks" and action == "list":
+        from docscan_swift.cli_remote import tasks_list as remote_list
         from docscan_swift.cli_service import tasks_list
 
+        remote = _remote_result(global_args, label, lambda base: remote_list(base))
+        if remote is not None:
+            return remote
         return Result.success_result(tasks_list(args.limit), command=label)
 
     if command == "tasks" and action == "cancel":
-        from docscan_swift.cli_service import tasks_cancel
+        from docscan_swift.cli_remote import tasks_cancel
+        from docscan_swift.cli_service import tasks_cancel as local_cancel
 
-        return Result.success_result(tasks_cancel(args.task_id), command=label)
+        remote = _remote_result(global_args, label, lambda base: tasks_cancel(base, args.task_id))
+        if remote is not None:
+            return remote
+        return Result.success_result(local_cancel(args.task_id), command=label)
 
     if command == "tasks" and action == "retry":
-        from docscan_swift.cli_service import tasks_retry
+        from docscan_swift.cli_remote import tasks_retry
+        from docscan_swift.cli_service import tasks_retry as local_retry
 
-        return Result.success_result(tasks_retry(args.task_id), command=label)
+        remote = _remote_result(global_args, label, lambda base: tasks_retry(base, args.task_id))
+        if remote is not None:
+            return remote
+        return Result.success_result(local_retry(args.task_id), command=label)
 
     if command == "pages" and action == "image":
-        from docscan_swift.cli_service import export_artifact
+        from docscan_swift.cli_remote import page_image
+        from docscan_swift.cli_service import export_artifact, save_remote_artifact
 
+        def _remote_page(base: str):
+            content, _content_type = page_image(base, args.task_id, args.page_index)
+            return save_remote_artifact(
+                args.task_id, "page", content, args.output_dir, page_index=args.page_index
+            )
+
+        remote = _remote_result(global_args, label, _remote_page)
+        if remote is not None:
+            return remote
         return Result.success_result(
             export_artifact(
                 args.task_id, "page", page_index=args.page_index, output_dir=args.output_dir
@@ -248,8 +306,18 @@ def _dispatch(args: argparse.Namespace, global_args: dict[str, Any], as_json: bo
         )
 
     if command == "download":
-        from docscan_swift.cli_service import export_artifact
+        from docscan_swift.cli_remote import download as remote_download
+        from docscan_swift.cli_service import export_artifact, save_remote_artifact
 
+        def _remote_download(base: str):
+            content, _content_type = remote_download(base, args.task_id, args.output_format)
+            return save_remote_artifact(
+                args.task_id, args.output_format, content, args.output_dir
+            )
+
+        remote = _remote_result(global_args, label, _remote_download)
+        if remote is not None:
+            return remote
         return Result.success_result(
             export_artifact(args.task_id, args.output_format, output_dir=args.output_dir),
             command=label,
@@ -276,8 +344,13 @@ def _dispatch(args: argparse.Namespace, global_args: dict[str, Any], as_json: bo
         return Result.success_result(engines_list(), command=label)
 
     if command == "batch" and action == "resume":
-        from docscan_swift.cli_service import batch_resume
+        from docscan_swift.cli_service import batch_resume, remote_batch_resume
 
+        remote = _remote_result(
+            global_args, label, lambda base: remote_batch_resume(base, args.limit)
+        )
+        if remote is not None:
+            return remote
         return Result.success_result(batch_resume(args.limit), command=label)
 
     return Result.failure(

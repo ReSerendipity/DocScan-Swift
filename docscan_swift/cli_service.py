@@ -489,6 +489,100 @@ def batch_resume(limit: int = 10, settings: Settings | None = None) -> dict[str,
     return {"resumed": resumed, "failures": failures, "count": len(resumed)}
 
 
+# ---------------------------------------------------------------- S3：远端复用 ----
+
+
+def save_remote_artifact(
+    task_id: str,
+    kind: str,
+    content: bytes,
+    output_dir: str,
+    *,
+    page_index: int | None = None,
+) -> dict[str, Any]:
+    task_id = _validate_task_id(task_id)
+    if not output_dir or not output_dir.strip():
+        raise ValueError("output_dir 不能为空")
+    target_dir = Path(output_dir).expanduser()
+    target_dir.mkdir(parents=True, exist_ok=True)
+    if kind == "page":
+        if page_index is None or page_index < 0:
+            raise ValueError("page_index 必须是不小于 0 的整数")
+        filename = f"{task_id}-page-{page_index + 1:04d}.png"
+    elif kind in {"markdown", "json"}:
+        filename = f"{task_id}.{'md' if kind == 'markdown' else 'docscan.json'}"
+    else:
+        raise ValueError(f"未知产物类型：{kind}")
+    target = target_dir / filename
+    target.write_bytes(content)
+    return {"kind": kind, "task_id": task_id, "path": str(target.resolve())}
+
+
+def remote_submit(base_url: str, params: dict[str, Any], settings: Settings | None = None) -> dict[str, Any]:
+    """通过常驻服务提交任务；下载端点返回二进制，按固定 output/ 落盘。"""
+    from docscan_swift import cli_remote
+
+    settings = settings or get_settings()
+    _validate_submit_params(params)
+    model = str(params.get("model") or load_manifest()["default_model"])
+    try:
+        get_model(model)
+    except KeyError as exc:
+        raise ValueError(f"未知模型 {model!r}；可选：complex、light") from exc
+    path = require_path(str(params["file"]), "输入文件")
+    view = cli_remote.tasks_submit(
+        base_url,
+        path,
+        model,
+        language=str(params.get("language") or ""),
+        dpi=params.get("dpi"),
+        segment=not bool(params.get("no_segment")),
+    )
+    if not bool(params.get("wait", True)):
+        return view
+    task_id = str(view["id"])
+    deadline = time.monotonic() + float(params.get("timeout") or 1800.0)
+    while time.monotonic() < deadline:
+        view = cli_remote.tasks_get(base_url, task_id)
+        if view.get("status") in TERMINAL_STATUSES:
+            break
+        time.sleep(0.2)
+    else:
+        view["wait_timed_out"] = True
+    if view.get("status") == "SUCCEEDED" and params.get("output_dir"):
+        artifacts = []
+        for kind in ("json", "markdown"):
+            content, _ = cli_remote.download(base_url, task_id, kind)
+            artifacts.append(
+                save_remote_artifact(task_id, kind, content, str(params["output_dir"]))
+            )
+        view["artifacts"] = artifacts
+    view["mode"] = "remote"
+    return view
+
+
+def remote_batch_resume(base_url: str, limit: int = 10) -> dict[str, Any]:
+    from docscan_swift import cli_remote
+
+    payload = cli_remote.tasks_list(base_url)
+    views: list[dict[str, Any]] = payload.get("tasks", [])
+    children = {str(item.get("retry_of")) for item in views}
+    resumed: list[dict[str, Any]] = []
+    failures: list[dict[str, str]] = []
+    for view in views:
+        if len(resumed) >= max(1, limit):
+            break
+        task_id = str(view.get("id", ""))
+        if view.get("status") not in {"FAILED", "CANCELLED", "NOT_READY"} or task_id in children:
+            continue
+        try:
+            child = cli_remote.tasks_retry(base_url, task_id)
+            resumed.append({"from": task_id, "task_id": child["id"], "status": child["status"]})
+        except Exception as exc:  # noqa: BLE001 - 批量逐项收口
+            failures.append({"task_id": task_id, "error": f"{type(exc).__name__}: {exc}"})
+    return {"resumed": resumed, "failures": failures, "count": len(resumed), "mode": "remote"}
+
+
 # ---------------------------------------------------------------- P4：服务与系统 ----
 
 
