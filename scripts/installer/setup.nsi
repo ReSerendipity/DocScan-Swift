@@ -2,8 +2,15 @@
 ; 编译：makensis /DAPP_VERSION=... /DSRC_DIR=... /DOUT_DIR=... /DSRC_DATA_DIR=... /DSRC_SHELL=... /DSRC_7Z=... /DSRC_7ZDLL=... /DAPP_ICON=... /DAPP_SIZE_KB=... setup.nsi
 ; 必须用 UTF-8 BOM 保存（含中文 DetailPrint / MessageBox）。
 Unicode true
+SetCompressor lzma
 !include "MUI2.nsh"
 !include "LogicLib.nsh"
+!include "StrFunc.nsh"
+; CLI 全局命令：PATH 增删需要字符串搜索/替换。安装段与卸载段分别 Using，
+; 卸载函数必须单独写 UnStrStr / UnStrRep，不能与安装版混用（NSIS 编译错误）。
+${Using:StrFunc} StrStrAdv
+${Using:StrFunc} UnStrStrAdv
+${Using:StrFunc} UnStrRep
 
 !define APP_NAME "DocScan-Swift"
 !define APP_DISPLAY_NAME "DocScan-Swift 文档识别工作台"
@@ -46,13 +53,75 @@ OutFile "${OUT_DIR}\${APP_NAME}-Setup-v${APP_VERSION}.exe"
 InstallDir "$LOCALAPPDATA\Programs\${APP_NAME}"
 InstallDirRegKey HKCU "${APP_REG_KEY}" "InstallDir"
 RequestExecutionLevel user
-SetCompressor lzma
 CRCCheck on
 BrandingText "${APP_NAME}"
 
 Var StartMenuFolder
 Var KEEP_DATA
 Var SRCDATA
+
+; ---------- CLI 全局命令：把 $INSTDIR 追加到当前用户 PATH（幂等）----------
+Function AddToUserPath
+  Push $0
+  Push $1
+  Push $2
+  Push $3
+  ReadRegStr $1 HKCU "Environment" "Path"
+  ${StrStrAdv} $2 "$1" "$INSTDIR" ">" ">" 1 1 0
+  ${If} $2 == ""
+    ${If} $1 == ""
+      StrCpy $1 "$INSTDIR"
+    ${Else}
+      StrCpy $3 "$1" 1 -1
+      ${If} $3 == ";"
+        StrCpy $1 "$1$INSTDIR"
+      ${Else}
+        StrCpy $1 "$1;$INSTDIR"
+      ${EndIf}
+    ${EndIf}
+    WriteRegExpandStr HKCU "Environment" "Path" "$1"
+    SendMessage ${HWND_BROADCAST} ${WM_WININICHANGE} 0 "STR:Environment" /TIMEOUT=5000
+    DetailPrint "已将 CLI 命令目录加入当前用户 PATH: $INSTDIR"
+  ${Else}
+    DetailPrint "CLI 命令目录已在当前用户 PATH 中，跳过"
+  ${EndIf}
+  Pop $3
+  Pop $2
+  Pop $1
+  Pop $0
+FunctionEnd
+
+; ---------- 卸载：从当前用户 PATH 精确移除 $INSTDIR 条目 ----------
+Function un.RemoveFromUserPath
+  Push $0
+  Push $1
+  Push $2
+  Push $3
+  ReadRegStr $1 HKCU "Environment" "Path"
+  ${UnStrStrAdv} $2 "$1" "$INSTDIR" ">" ">" 1 1 0
+  ${IfNot} $2 == ""
+    ${UnStrRep} $1 "$1" ";$INSTDIR" ""
+    ${UnStrRep} $1 "$1" "$INSTDIR;" ""
+    ${UnStrRep} $1 "$1" "$INSTDIR" ""
+    ${UnStrRep} $1 "$1" ";;" ";"
+    ${UnStrRep} $1 "$1" ";;" ";"
+    StrCpy $3 "$1" 1
+    ${If} $3 == ";"
+      StrCpy $1 "$1" "" 1
+    ${EndIf}
+    StrCpy $3 "$1" 1 -1
+    ${If} $3 == ";"
+      StrCpy $1 "$1" -1
+    ${EndIf}
+    WriteRegExpandStr HKCU "Environment" "Path" "$1"
+    SendMessage ${HWND_BROADCAST} ${WM_WININICHANGE} 0 "STR:Environment" /TIMEOUT=5000
+    DetailPrint "已从当前用户 PATH 移除 CLI 命令目录: $INSTDIR"
+  ${EndIf}
+  Pop $3
+  Pop $2
+  Pop $1
+  Pop $0
+FunctionEnd
 
 ; ---------- 终止运行中的壳与 Python 子进程 ----------
 !macro KillRunning
@@ -118,6 +187,12 @@ Section "${APP_DISPLAY_NAME}" SEC_APP
     ${EndIf}
     Abort
   ${EndIf}
+  ; ---------- CLI 全局命令：内嵌 shim + 注册当前用户 PATH ----------
+  ; shim 放在安装根目录（PATH 加入的是这一层），运行时定位 app\runtime\python.exe
+  SetOutPath "$INSTDIR"
+  File "docscan.cmd"
+  Call AddToUserPath
+
   ${IfNot} ${FileExists} "$INSTDIR\app\scripts\desktop_launch.py"
     ${IfNot} ${Silent}
       MessageBox MB_ICONSTOP "安装异常：缺少 app\scripts\desktop_launch.py，数据卷可能不完整。"
@@ -137,6 +212,8 @@ Section "${APP_DISPLAY_NAME}" SEC_APP
   !insertmacro MUI_STARTMENU_WRITE_BEGIN Application
     CreateDirectory "$SMPROGRAMS\$StartMenuFolder"
     CreateShortcut "$SMPROGRAMS\$StartMenuFolder\${APP_DISPLAY_NAME}.lnk" "$INSTDIR\${APP_EXE}"
+    ; CLI 快捷方式：打开命令行窗口并运行 shim，方便发现全局命令
+    CreateShortcut "$SMPROGRAMS\$StartMenuFolder\DocScan CLI.lnk" "$SYSDIR\cmd.exe" '/k "$INSTDIR\docscan.cmd" --help'
   !insertmacro MUI_STARTMENU_WRITE_END
   CreateShortcut "$DESKTOP\${APP_DISPLAY_NAME}.lnk" "$INSTDIR\${APP_EXE}"
 
@@ -172,7 +249,12 @@ Section "Uninstall"
   Delete "$DESKTOP\${APP_DISPLAY_NAME}.lnk"
   !insertmacro MUI_STARTMENU_GETFOLDER Application $StartMenuFolder
   Delete "$SMPROGRAMS\$StartMenuFolder\${APP_DISPLAY_NAME}.lnk"
+  Delete "$SMPROGRAMS\$StartMenuFolder\DocScan CLI.lnk"
   RMDir "$SMPROGRAMS\$StartMenuFolder"
+
+  ; CLI 全局命令：从当前用户 PATH 精确移除安装目录
+  Call un.RemoveFromUserPath
+  Delete "$INSTDIR\docscan.cmd"
 
   DeleteRegKey HKCU "${APP_REG_KEY}"
   DeleteRegKey HKCU "${UNINST_KEY}"

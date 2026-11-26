@@ -1,0 +1,186 @@
+#!/usr/bin/env python3
+"""DocScan-Swift 统一命令行入口。
+
+用法（全局开关可出现在任意位置）::
+
+    docscan models list --json
+    docscan --json tasks submit scan.pdf --model complex
+    docscan tasks get <id> --json
+    docscan inspect scan.pdf
+    docscan system config --json
+
+设计：Result 信封 + Human/JSON 双输出 + 语义退出码；默认直调 TaskManager，
+S3 起可选复用常驻服务。该模块在安装包里以脚本方式运行，自带 sys.path 兜底。
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import sys
+from pathlib import Path
+from typing import Any
+
+_ROOT = str(Path(__file__).resolve().parent.parent)
+if _ROOT not in sys.path:
+    sys.path.insert(0, _ROOT)
+
+from docscan_swift.cli_output import (  # noqa: E402
+    EXIT_USAGE_ERROR,
+    Result,
+    begin_json_mode,
+    emit,
+    end_json_mode,
+)
+
+_GLOBAL_VALUE_FLAGS = {"--server", "--data-dir"}
+_GLOBAL_BOOL_FLAGS = {"--json", "--no-remote", "--verbose"}
+
+
+def _extract_global_args(raw: list[str]) -> tuple[list[str], dict[str, Any]]:
+    """预提取全局开关，使 --json 等选项在子命令任意位置都生效。"""
+    rest: list[str] = []
+    found: dict[str, Any] = {}
+    index = 0
+    while index < len(raw):
+        item = raw[index]
+        if item in _GLOBAL_BOOL_FLAGS:
+            found[item] = True
+            index += 1
+            continue
+        if item in _GLOBAL_VALUE_FLAGS:
+            if index + 1 >= len(raw):
+                raise ValueError(f"{item} 缺少取值")
+            found[item] = raw[index + 1]
+            index += 2
+            continue
+        name, separator, inline = item.partition("=")
+        if separator and name in _GLOBAL_VALUE_FLAGS:
+            found[name] = inline
+            index += 1
+            continue
+        rest.append(item)
+        index += 1
+    return rest, found
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="docscan",
+        description="DocScan-Swift CLI：本地 OCR 与文档解析（全局开关：--json/--server/--data-dir/--no-remote）",
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p_inspect = sub.add_parser("inspect", help="只检查文件签名、页数与尺寸，不创建任务")
+    p_inspect.add_argument("file", help="PNG / JPEG / PDF 文件路径")
+
+    p_tasks = sub.add_parser("tasks", help="识别任务提交与状态机")
+    tasks_sub = p_tasks.add_subparsers(dest="action", required=True)
+    p_submit = tasks_sub.add_parser("submit", help="提交识别任务")
+    p_submit.add_argument("file", help="PNG / JPEG / PDF 文件路径")
+    p_submit.add_argument("--model", default=None, help="模型 id：complex / light（默认清单 default_model）")
+    p_submit.add_argument("--language", default="", help="语言提示（≤64 字符）")
+    p_submit.add_argument("--dpi", type=int, default=None, help="PDF 渲染 DPI（72-300）")
+    p_submit.add_argument("--no-segment", action="store_true", help="关闭长页纵向分段")
+    p_submit.add_argument("--wait/--no-wait", default=True, help="等待任务进入终态（默认等待）")
+    p_submit.add_argument("--timeout", type=float, default=1800.0, help="--wait 的最长等待秒数")
+    p_submit.add_argument("-o", "--output-dir", default="output", help="产物落盘目录（默认 output/）")
+    tasks_sub.add_parser("list", help="列出最近任务（读取任务元数据）").add_argument(
+        "--limit", type=int, default=20
+    )
+    tasks_sub.add_parser("get", help="查询单个任务").add_argument("task_id")
+    tasks_sub.add_parser("cancel", help="跨进程请求取消任务").add_argument("task_id")
+    tasks_sub.add_parser("retry", help="对失败/取消任务发起一次重试").add_argument("task_id")
+
+    p_pages = sub.add_parser("pages", help="页面产物")
+    pages_sub = p_pages.add_subparsers(dest="action", required=True)
+    p_page_image = pages_sub.add_parser("image", help="导出页面渲染 PNG")
+    p_page_image.add_argument("task_id")
+    p_page_image.add_argument("page_index", type=int, help="从 0 开始的页序号")
+    p_page_image.add_argument("-o", "--output-dir", default="output")
+
+    p_download = sub.add_parser("download", help="导出任务识别结果")
+    p_download.add_argument("task_id")
+    p_download.add_argument("output_format", choices=["markdown", "json"])
+    p_download.add_argument("-o", "--output-dir", default="output")
+
+    p_models = sub.add_parser("models", help="模型清单")
+    models_sub = p_models.add_subparsers(dest="action", required=True)
+    models_sub.add_parser("list", help="列出模型与就绪状态")
+    p_model_show = models_sub.add_parser("show", help="查看单个模型")
+    p_model_show.add_argument("model_id")
+
+    p_model = sub.add_parser("model", help="模型运维")
+    model_sub = p_model.add_subparsers(dest="action", required=True)
+    model_sub.add_parser("status", help="检查所有模型的就绪状态")
+    p_model_load = model_sub.add_parser("load", help="前置校验并加载模型（不跨命令保持）")
+    p_model_load.add_argument("model_id")
+
+    p_engines = sub.add_parser("engines", help="引擎盘查")
+    engines_sub = p_engines.add_subparsers(dest="action", required=True)
+    engines_sub.add_parser("list", help="列出引擎适配器与外部依赖边界")
+
+    p_batch = sub.add_parser("batch", help="批量运维")
+    batch_sub = p_batch.add_subparsers(dest="action", required=True)
+    p_resume = batch_sub.add_parser("resume", help="重试可恢复的失败任务")
+    p_resume.add_argument("--limit", type=int, default=10)
+
+    p_serve = sub.add_parser("serve", help="启动常驻 FastAPI 服务（CLI 兜底入口）")
+    p_serve.add_argument("--host", default="127.0.0.1")
+    p_serve.add_argument("--port", type=int, default=None)
+    p_serve.add_argument("--no-port-file", action="store_true", help="不写端口文件")
+
+    p_system = sub.add_parser("system", help="系统状态")
+    system_sub = p_system.add_subparsers(dest="action", required=True)
+    system_sub.add_parser("health", help="探测服务健康端点")
+    system_sub.add_parser("gpu", help="GPU 与推理依赖摘要")
+    system_sub.add_parser("config", help="递归脱敏后的配置摘要")
+
+    return parser
+
+
+def _dispatch(args: argparse.Namespace, global_args: dict[str, Any], as_json: bool) -> Result:
+    """S1 骨架：参数面已就位，动作实现在 S2/S3 各阶段补齐。"""
+    command = args.command
+    action = getattr(args, "action", None)
+    label = f"{command} {action}".strip()
+    return Result.failure(
+        f"{label} 尚未实现（S1 仅交付 CLI 契约与 --help）",
+        "RUNTIME_ERROR",
+        command=label,
+    )
+
+
+def main(argv: list[str] | None = None) -> int:
+    raw = list(sys.argv[1:] if argv is None else argv)
+    try:
+        rest, global_args = _extract_global_args(raw)
+    except ValueError as exc:
+        return emit(Result.failure(str(exc), "USAGE_ERROR", command="docscan"), "--json" in raw)
+    as_json = bool(global_args.get("--json"))
+    if as_json:
+        begin_json_mode()
+    try:
+        parser = build_parser()
+        try:
+            args = parser.parse_args(rest)
+        except SystemExit as exc:
+            return EXIT_USAGE_ERROR if exc.code else 0
+        try:
+            if global_args.get("--data-dir"):
+                os.environ["DOCSCAN_DATA_DIR"] = global_args["--data-dir"]
+            result = _dispatch(args, global_args, as_json)
+        except ValueError as exc:
+            result = Result.failure(str(exc), "USAGE_ERROR", command=args.command)
+        except FileNotFoundError as exc:
+            result = Result.failure(str(exc), "NOT_READY", command=args.command)
+        except Exception as exc:  # noqa: BLE001 - CLI 顶层必须统一收口
+            result = Result.failure(f"{type(exc).__name__}: {exc}", "RUNTIME_ERROR", command=args.command)
+        return emit(result, as_json)
+    finally:
+        if as_json:
+            end_json_mode()
+
+
+if __name__ == "__main__":
+    sys.exit(main())
