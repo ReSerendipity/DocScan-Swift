@@ -1,0 +1,21 @@
+# 最小门禁：language=system 使用 PATH 上的 python。
+# 本机提交前用 PATH="<repo>/.venv/Scripts:$PATH" git commit ... 保证依赖可见，不绕过 hooks。
+repos:
+  - repo: local
+    hooks:
+      - id: ruff
+        name: ruff check
+        entry: python -m ruff check
+        language: system
+        types: [python]
+      - id: mypy-cli
+        name: mypy (CLI modules)
+        entry: python -m mypy --config-file pyproject.toml docscan_swift/cli.py docscan_swift/cli_output.py docscan_swift/cli_service.py
+        language: system
+        pass_filenames: false
+        files: ^docscan_swift/cli
+      - id: pytest
+        name: pytest
+        entry: python -m pytest -q
+        language: system
+        pass_filenames: false

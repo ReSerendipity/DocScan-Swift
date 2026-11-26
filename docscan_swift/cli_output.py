@@ -82,7 +82,7 @@ def begin_json_mode() -> None:
     if _JSON_STREAM is not None:
         return
     _SAVED_STDOUT = sys.stdout
-    _JSON_STREAM = sys.stderr
+    _JSON_STREAM = _SAVED_STDOUT
     sys.stdout = sys.stderr
 
 

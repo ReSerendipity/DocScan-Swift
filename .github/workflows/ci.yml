@@ -1,0 +1,45 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  python-gates:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - name: Install dependencies
+        run: |
+          python -m pip install -r requirements-dev.txt
+          python -m pip install ruff mypy
+      - name: ruff
+        run: python -m ruff check docscan_swift tests
+      - name: mypy (CLI modules)
+        run: python -m mypy --config-file pyproject.toml docscan_swift/cli.py docscan_swift/cli_output.py docscan_swift/cli_service.py
+      - name: pytest
+        run: python -m pytest -q
+
+  rust-gates:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: desktop/src-tauri
+    steps:
+      - uses: actions/checkout@v4
+      - name: cargo test
+        run: cargo test
+      - name: cargo clippy -D warnings
+        run: cargo clippy --all-targets -- -D warnings
+      - name: cargo build --release
+        run: cargo build --release

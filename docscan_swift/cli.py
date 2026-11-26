@@ -140,12 +140,28 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def _dispatch(args: argparse.Namespace, global_args: dict[str, Any], as_json: bool) -> Result:
-    """S1 骨架：参数面已就位，动作实现在 S2/S3 各阶段补齐。"""
+    """按阶段逐步接入：P0 首批命令走 service layer。"""
     command = args.command
-    action = getattr(args, "action", None)
+    action = getattr(args, "action", None) or ""
     label = f"{command} {action}".strip()
+
+    if command == "inspect":
+        from docscan_swift.cli_service import inspect_file
+
+        return Result.success_result(inspect_file(args.file), command=label)
+
+    if command == "models" and action == "list":
+        from docscan_swift.cli_service import models_list
+
+        return Result.success_result(models_list(), command=label)
+
+    if command == "system" and action == "config":
+        from docscan_swift.cli_service import system_config
+
+        return Result.success_result(system_config(), command=label)
+
     return Result.failure(
-        f"{label} 尚未实现（S1 仅交付 CLI 契约与 --help）",
+        f"{label} 尚未实现（P0 已交付 inspect / models list / system config）",
         "RUNTIME_ERROR",
         command=label,
     )
@@ -173,8 +189,21 @@ def main(argv: list[str] | None = None) -> int:
         except ValueError as exc:
             result = Result.failure(str(exc), "USAGE_ERROR", command=args.command)
         except FileNotFoundError as exc:
-            result = Result.failure(str(exc), "NOT_READY", command=args.command)
-        except Exception as exc:  # noqa: BLE001 - CLI 顶层必须统一收口
+            result = Result.failure(str(exc), "USAGE_ERROR", command=args.command)
+        except Exception as exc:  # noqa: BLE001 - CLI 顶层统一收口，DocScanError 单独映射
+            from docscan_swift.errors import DocScanError
+
+            if isinstance(exc, DocScanError):
+                result = Result.failure(
+                    exc.message,
+                    exc.code,
+                    command=args.command,
+                    details=exc.details,
+                )
+            else:
+                result = Result.failure(
+                    f"{type(exc).__name__}: {exc}", "RUNTIME_ERROR", command=args.command
+                )
             result = Result.failure(f"{type(exc).__name__}: {exc}", "RUNTIME_ERROR", command=args.command)
         return emit(result, as_json)
     finally:
