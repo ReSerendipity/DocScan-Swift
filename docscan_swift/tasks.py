@@ -122,6 +122,18 @@ class TaskManager:
                 time.sleep(0.05)
         temp.replace(path)
 
+    def _finalize(self, record: TaskRecord) -> None:
+        """终态先原子落盘，再放开 done_event。
+
+        `wait()` 返回后调用方会立刻按 task.json 判定状态（例如 batch resume），
+        先置位再落盘会让它读到上一次 RUNNING 快照，与内存终态不一致。
+        """
+        try:
+            self._persist(record)
+        finally:
+            # 落盘失败时也要放开等待者，避免 wait() 静默挂到超时。
+            record.done_event.set()
+
     def cancel_marker(self, task_id: str) -> Path:
         return self.tasks_dir / task_id / "cancel.flag"
 
@@ -198,6 +210,7 @@ class TaskManager:
             record = self._tasks.get(task_id)
         if record is None:
             raise TaskNotFoundError()
+        finalized = False
         with record.lock:
             if record.status in TERMINAL_STATUSES:
                 if record.status == "CANCELLED":
@@ -209,10 +222,13 @@ class TaskManager:
                 record.status = "CANCELLED"
                 record.finished_at = utc_now()
                 record.progress["phase"] = "cancelled"
-                record.done_event.set()
+                finalized = True
             else:
                 record.status = "CANCEL_REQUESTED"
                 record.progress["phase"] = "cancelling"
+        if finalized:
+            # QUEUED 任务没有 worker 接手，终态要由取消调用自己落盘再放开等待者。
+            self._finalize(record)
         return record.view()
 
     def retry(self, task_id: str) -> dict[str, Any]:
@@ -308,14 +324,17 @@ class TaskManager:
     def _run(self, record: TaskRecord) -> None:
         record._started_monotonic = time.monotonic()
         with record.lock:
-            if record.cancel_event.is_set():
+            cancelled_before_start = record.cancel_event.is_set()
+            if cancelled_before_start:
                 record.status = "CANCELLED"
                 record.finished_at = utc_now()
                 record.progress["phase"] = "cancelled"
-                record.done_event.set()
-                return
-            record.status = "RUNNING"
-            record.started_at = utc_now()
+            else:
+                record.status = "RUNNING"
+                record.started_at = utc_now()
+        if cancelled_before_start:
+            self._finalize(record)
+            return
         try:
             self._check_cancel(record)
             self._progress(record, "rendering", 0, 0)
@@ -446,8 +465,7 @@ class TaskManager:
             with record.lock:
                 if record.finished_at is None:
                     record.finished_at = utc_now()
-                record.done_event.set()
-            self._persist(record)
+            self._finalize(record)
 
     def shutdown(self) -> None:
         self._executor.shutdown(wait=False, cancel_futures=True)

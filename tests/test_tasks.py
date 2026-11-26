@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import socket
 import threading
+import time
 from dataclasses import replace
 from pathlib import Path
 
@@ -31,6 +32,34 @@ def manager_factory(tmp_path: Path):
     yield create
     for manager in managers:
         manager.shutdown()
+
+
+def _disk_status(manager: TaskManager, task_id: str) -> str:
+    path = manager.tasks_dir / task_id / "task.json"
+    return json.loads(path.read_text(encoding="utf-8"))["status"]
+
+
+class _PersistGate:
+    """把 TaskManager._persist 换成可阻塞的版本，用来控制终态落盘与 done_event 的先后。"""
+
+    def __init__(self, manager: TaskManager, matches) -> None:
+        self.matches = matches
+        self.hits = 0
+        self.released = threading.Event()
+        self._original = manager._persist
+        manager._persist = self._persist
+
+    def _persist(self, record) -> None:
+        if not self.released.is_set() and self.matches(record):
+            self.hits += 1
+            self.released.wait(timeout=5)
+        self._original(record)
+
+    def wait_for_hits(self, count: int, timeout: float = 5.0) -> bool:
+        deadline = time.monotonic() + timeout
+        while self.hits < count and time.monotonic() < deadline:
+            time.sleep(0.01)
+        return self.hits >= count
 
 
 def test_two_page_pdf_task_writes_page_annotations_and_json_pages(
@@ -206,3 +235,127 @@ def test_pdf_render_failure_is_a_task_failure(tmp_path: Path, manager_factory):
     done = manager.wait(task["id"])
     assert done["status"] == "FAILED"
     assert done["error"]["code"] == "INVALID_FILE"
+
+
+def test_failed_task_sets_done_event_only_after_terminal_persist(
+    tmp_path: Path, manager_factory
+):
+    manager = manager_factory(FakeAdapter(error=AdapterError("model crashed")))
+    gate = _PersistGate(manager, lambda record: record.status == "FAILED")
+    data = make_png(tmp_path / "sample.png")
+    task = manager.create(data, "sample.png", "image/png", "complex")
+    assert gate.wait_for_hits(1)
+
+    results: list[dict] = []
+    waiter = threading.Thread(
+        target=lambda: results.append(manager.wait(task["id"], timeout=10.0))
+    )
+    waiter.start()
+    # 终态还没写进 task.json，wait() 不能返回，否则调用方会读到上一次 RUNNING 快照。
+    waiter.join(0.2)
+    assert waiter.is_alive()
+    assert _disk_status(manager, task["id"]) == "RUNNING"
+
+    gate.released.set()
+    waiter.join(5.0)
+    assert not waiter.is_alive()
+    assert results[0]["status"] == "FAILED"
+    assert _disk_status(manager, task["id"]) == "FAILED"
+
+
+def test_cancel_queued_task_sets_done_event_only_after_terminal_persist(
+    tmp_path: Path, manager_factory
+):
+    entered_call = threading.Event()
+    release_call = threading.Event()
+
+    def on_call() -> None:
+        entered_call.set()
+        release_call.wait(timeout=5)
+
+    manager = manager_factory(FakeAdapter(on_call=on_call))
+    data = make_png(tmp_path / "sample.png")
+    running = manager.create(data, "sample.png", "image/png", "complex")
+    assert entered_call.wait(timeout=5)
+
+    queued = manager.create(data, "sample.png", "image/png", "complex")
+    assert manager.get(queued["id"])["status"] == "QUEUED"
+    gate = _PersistGate(
+        manager, lambda record: record.id == queued["id"] and record.status == "CANCELLED"
+    )
+
+    cancelled: list[dict] = []
+    canceller = threading.Thread(
+        target=lambda: cancelled.append(manager.cancel(queued["id"]))
+    )
+    canceller.start()
+    assert gate.wait_for_hits(1)
+
+    results: list[dict] = []
+    waiter = threading.Thread(
+        target=lambda: results.append(manager.wait(queued["id"], timeout=10.0))
+    )
+    waiter.start()
+    waiter.join(0.2)
+    assert waiter.is_alive()
+    assert _disk_status(manager, queued["id"]) == "QUEUED"
+
+    gate.released.set()
+    canceller.join(5.0)
+    waiter.join(5.0)
+    assert cancelled[0]["status"] == "CANCELLED"
+    assert results[0]["status"] == "CANCELLED"
+    assert _disk_status(manager, queued["id"]) == "CANCELLED"
+
+    release_call.set()
+    manager.wait(running["id"], timeout=5.0)
+
+
+def test_cancel_before_pickup_sets_done_event_only_after_terminal_persist(
+    tmp_path: Path, manager_factory
+):
+    entered_call = threading.Event()
+    release_call = threading.Event()
+
+    def on_call() -> None:
+        entered_call.set()
+        release_call.wait(timeout=5)
+
+    manager = manager_factory(FakeAdapter(on_call=on_call))
+    data = make_png(tmp_path / "sample.png")
+    running = manager.create(data, "sample.png", "image/png", "complex")
+    assert entered_call.wait(timeout=5)
+
+    queued = manager.create(data, "sample.png", "image/png", "complex")
+    gate = _PersistGate(
+        manager, lambda record: record.id == queued["id"] and record.status == "CANCELLED"
+    )
+
+    cancelled: list[dict] = []
+    canceller = threading.Thread(
+        target=lambda: cancelled.append(manager.cancel(queued["id"]))
+    )
+    canceller.start()
+    assert gate.wait_for_hits(1)
+
+    results: list[dict] = []
+    waiter = threading.Thread(
+        target=lambda: results.append(manager.wait(queued["id"], timeout=10.0))
+    )
+    waiter.start()
+
+    # worker 空出来后取走这个已取消的任务，进入 _run 的提前取消分支。
+    release_call.set()
+    assert gate.wait_for_hits(2)
+    waiter.join(0.2)
+    assert waiter.is_alive()
+    assert _disk_status(manager, queued["id"]) == "QUEUED"
+
+    gate.released.set()
+    canceller.join(5.0)
+    waiter.join(5.0)
+    assert not waiter.is_alive()
+    assert cancelled[0]["status"] == "CANCELLED"
+    assert results[0]["status"] == "CANCELLED"
+    assert _disk_status(manager, queued["id"]) == "CANCELLED"
+    manager.wait(running["id"], timeout=5.0)
