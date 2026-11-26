@@ -56,7 +56,7 @@ if (-not $Root) { $Root = Split-Path -Parent $PSScriptRoot }
 $Root = (Resolve-Path -LiteralPath $Root).Path
 
 if (-not $Version) {
-    $match = [regex]::Match((Get-Content -LiteralPath (Join-Path $Root 'docscan_swift\__init__.py') -Raw), '(?m)^__version__\s*=\s*"([^"]+)"')
+    $match = [regex]::Match((Get-Content -LiteralPath (Join-Path $Root 'docscan_swift\__init__.py') -Raw -Encoding UTF8), '(?m)^__version__\s*=\s*"([^"]+)"')
     if (-not $match.Success) { throw '无法从 docscan_swift/__init__.py 解析版本号' }
     $Version = $match.Groups[1].Value
 }
@@ -100,7 +100,7 @@ Remove-Item -LiteralPath $tarPath -Force
 $launch = Join-Path $appDir 'scripts\desktop_launch.py'
 if (-not (Test-Path -LiteralPath $launch)) { throw 'staging 缺少 scripts/desktop_launch.py' }
 
-$stagedInit = Get-Content -LiteralPath (Join-Path $appDir 'docscan_swift\__init__.py') -Raw
+$stagedInit = Get-Content -LiteralPath (Join-Path $appDir 'docscan_swift\__init__.py') -Raw -Encoding UTF8
 $match = [regex]::Match($stagedInit, '(?m)^__version__\s*=\s*"([^"]+)"')
 if (-not $match.Success -or $match.Groups[1].Value -ne $Version) {
     throw "staging docscan_swift/__init__.py 版本与 $Version 不一致"
@@ -184,7 +184,7 @@ $manifest = [pscustomobject]@{
     runtime_source = if ($SkipRuntime) { '(skipped)' } else { $RuntimeDir }
     weights_policy = 'PaddleOCR-VL-1.6 与 PP-DocLayoutV2 不入包；安装后 DOCSCAN_MODELS_DIR 指向 %LOCALAPPDATA%\\DocScan-Swift\\models'
 }
-$manifest | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $StagingDir 'staging-manifest.json') -Encoding utf8
+[System.IO.File]::WriteAllText((Join-Path $StagingDir 'staging-manifest.json'), ($manifest | ConvertTo-Json -Depth 5), (New-Object System.Text.UTF8Encoding($false)))
 
 Write-Host ''
 Write-Host '[完成] staging 已组装（数据卷只打包 app/）' -ForegroundColor Green

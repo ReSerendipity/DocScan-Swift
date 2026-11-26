@@ -76,11 +76,16 @@ function Invoke-Logged([string]$Name, [string]$LogDir, [string]$Exe, [string[]]$
     $log = Join-Path $LogDir "$Name.log"
     $output = & $Exe @Arguments 2>&1
     $code = $LASTEXITCODE
-    $output | Tee-Object -FilePath $log | Out-Null
+    Write-Utf8Log $log @($output)
     return [pscustomobject]@{ Code = $code; Output = @($output) }
 }
 function Get-ShellVersion([string]$ExePath) {
     return (Get-Item -LiteralPath $ExePath).VersionInfo.ProductVersion
+}
+function Write-Utf8Log([string]$Path, [object[]]$Lines) {
+    $text = ((@($Lines) | ForEach-Object { [string]$_ }) -join "`r`n")
+    if ($text.Length -gt 0) { $text += "`r`n" }
+    [System.IO.File]::WriteAllText($Path, $text, (New-Object System.Text.UTF8Encoding($false)))
 }
 
 # ---------------------------------------------------------------- 环境 ----
@@ -100,7 +105,7 @@ if (-not (Test-Path -LiteralPath (Join-Path $BasePython 'python.exe'))) {
 }
 
 if (-not $Version) {
-    $match = [regex]::Match((Get-Content -LiteralPath (Join-Path $Root 'docscan_swift\__init__.py') -Raw), '(?m)^__version__\s*=\s*"([^"]+)"')
+    $match = [regex]::Match((Get-Content -LiteralPath (Join-Path $Root 'docscan_swift\__init__.py') -Raw -Encoding UTF8), '(?m)^__version__\s*=\s*"([^"]+)"')
     if (-not $match.Success) { throw '无法从 docscan_swift/__init__.py 解析版本号' }
     $Version = $match.Groups[1].Value
 }
@@ -133,10 +138,10 @@ Write-Host '=============================================='
 
 # ------------------------------------------------------- 版本三件套 ----
 Write-Step '[门禁] 版本三件套与主仓一致'
-$pkgVersion = (Get-Content -LiteralPath (Join-Path $Root 'desktop\package.json') -Raw | ConvertFrom-Json).version
-$confVersion = (Get-Content -LiteralPath (Join-Path $Root 'desktop\src-tauri\tauri.conf.json') -Raw | ConvertFrom-Json).version
+$pkgVersion = (Get-Content -LiteralPath (Join-Path $Root 'desktop\package.json') -Raw -Encoding UTF8 | ConvertFrom-Json).version
+$confVersion = (Get-Content -LiteralPath (Join-Path $Root 'desktop\src-tauri\tauri.conf.json') -Raw -Encoding UTF8 | ConvertFrom-Json).version
 $cargoVersion = [regex]::Match(
-    (Get-Content -LiteralPath (Join-Path $Root 'desktop\src-tauri\Cargo.toml') -Raw),
+    (Get-Content -LiteralPath (Join-Path $Root 'desktop\src-tauri\Cargo.toml') -Raw -Encoding UTF8),
     '(?m)^version\s*=\s*"([^"]+)"'
 ).Groups[1].Value
 foreach ($v in @($pkgVersion, $confVersion, $cargoVersion)) {
@@ -246,7 +251,7 @@ if ($SkipSmoke) {
     while ((Get-Date) -lt $deadline) {
         Start-Sleep -Milliseconds 500
         if (Test-Path -LiteralPath $shellLog) {
-            $readyLine = (Get-Content -LiteralPath $shellLog -Raw -ErrorAction SilentlyContinue |
+            $readyLine = (Get-Content -LiteralPath $shellLog -Raw -Encoding UTF8 -ErrorAction SilentlyContinue |
                 Select-String -Pattern 'Python 服务就绪，端口=(\d+)' | Select-Object -First 1)
             if ($readyLine) { break }
         }
@@ -267,13 +272,13 @@ if ($SkipSmoke) {
     $pythonLog = Get-ChildItem -LiteralPath (Join-Path $smokeDir 'logs') -Filter 'desktop_python_*.log' |
         Sort-Object LastWriteTime -Descending | Select-Object -First 1
     if (-not $pythonLog) { throw '未生成 desktop_python_*.log' }
-    $anchor = Select-String -LiteralPath $pythonLog.FullName -Pattern '监听端口: (\d+)' | Select-Object -First 1
+    $anchor = Select-String -LiteralPath $pythonLog.FullName -Pattern '监听端口: (\d+)' -Encoding UTF8 | Select-Object -First 1
     if (-not $anchor -or [int]$anchor.Matches[0].Groups[1].Value -ne $port) {
         throw "端口日志锚点不一致：shell=$port，python日志=$($anchor.Line)"
     }
-    $modelLine = Select-String -LiteralPath $pythonLog.FullName -Pattern ([regex]::Escape((Join-Path $smokeDir 'models'))) | Select-Object -First 1
+    $modelLine = Select-String -LiteralPath $pythonLog.FullName -Pattern ([regex]::Escape((Join-Path $smokeDir 'models'))) -Encoding UTF8 | Select-Object -First 1
     if (-not $modelLine) { throw "python 日志未采纳 DOCSCAN_MODELS_DIR：$(Join-Path $smokeDir 'models')" }
-    $dataLine = Select-String -LiteralPath $shellLog -Pattern ([regex]::Escape((Join-Path $smokeDir 'data'))) | Select-Object -First 1
+    $dataLine = Select-String -LiteralPath $shellLog -Pattern ([regex]::Escape((Join-Path $smokeDir 'data'))) -Encoding UTF8 | Select-Object -First 1
     if (-not $dataLine) { throw "shell 日志未采纳 DOCSCAN_DATA_DIR：$(Join-Path $smokeDir 'data')" }
     Write-Host "    · shell 日志：$shellLog"
     Write-Host "    · python 日志：$($pythonLog.FullName)"
@@ -290,7 +295,7 @@ if ($SkipSmoke) {
     $orphans = @(Get-CimInstance Win32_Process -Filter "Name='python.exe'" -ErrorAction SilentlyContinue |
         Where-Object { $_.CommandLine -like "*$stagingDir*desktop_launch.py*" })
     if ($orphans.Count -gt 0) { throw "退出后仍有 $($orphans.Count) 个孤儿 python 进程" }
-    $exitLog = Select-String -LiteralPath $shellLog -Pattern 'Python 进程树已停止|DocScan-Swift 壳已退出' -ErrorAction SilentlyContinue
+    $exitLog = Select-String -LiteralPath $shellLog -Pattern 'Python 进程树已停止|DocScan-Swift 壳已退出' -Encoding UTF8 -ErrorAction SilentlyContinue
     if (-not $exitLog) { Write-Warning '壳日志未出现退出清理锚点（可能被强制终止）' }
     Write-Host '    · 退出后无孤儿 python 进程'
     Remove-Item Env:DOCSCAN_LOG_DIR, Env:DOCSCAN_MODELS_DIR, Env:DOCSCAN_DATA_DIR, Env:DOCSCAN_STARTUP_TIMEOUT_SECS, Env:PYTHONDONTWRITEBYTECODE -ErrorAction SilentlyContinue
@@ -377,7 +382,7 @@ if ($SkipInstaller) {
         "/DAPP_ICON=$icon" `
         "/DAPP_SIZE_KB=$sizeKb" `
         $nsi 2>&1
-    $out | Tee-Object -FilePath (Join-Path $logDir 'makensis.log') | Out-Null
+    Write-Utf8Log (Join-Path $logDir 'makensis.log') @($out)
     if ($LASTEXITCODE -ne 0) { throw ("makensis 失败（$LASTEXITCODE），日志：$logDir\makensis.log`n" + (($out | Select-Object -Last 15) -join "`n")) }
     if (-not (Test-Path -LiteralPath $setupExe)) { throw "未生成安装器：$setupExe" }
     $setupVersion = (Get-Item -LiteralPath $setupExe).VersionInfo.ProductVersion
@@ -400,7 +405,7 @@ foreach ($file in $artifacts) {
     $upload += [pscustomobject]@{ file = $file.Name; bytes = $file.Length; sha256 = $hash }
 }
 [System.IO.File]::WriteAllText((Join-Path $distDir 'SHA256SUMS'), ($sumLines -join "`n") + "`n", [System.Text.Encoding]::ASCII)
-$upload | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $distDir 'upload-list.json') -Encoding utf8
+[System.IO.File]::WriteAllText((Join-Path $distDir 'upload-list.json'), (ConvertTo-Json -InputObject @($upload) -Depth 4), (New-Object System.Text.UTF8Encoding($false)))
 $upload | Format-Table -AutoSize | Out-String -Width 200 | Write-Host
 
 Write-Host ''
