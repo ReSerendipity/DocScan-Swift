@@ -229,6 +229,18 @@
       });
 
       let updateInfo = null;
+      function formatBytes(bytes) {
+        if (!bytes) return "0 B";
+        const units = ["B", "MB", "GB"];
+        let value = bytes;
+        let unit = 0;
+        while (value >= 1024 && unit < units.length - 1) {
+          value /= 1024;
+          unit += 1;
+        }
+        return unit === 0 ? value + " B" : value.toFixed(unit === 1 ? 0 : 1) + " " + units[unit];
+      }
+
       $("checkUpdate").addEventListener("click", async () => {
         const button = $("checkUpdate");
         button.disabled = true;
@@ -239,11 +251,13 @@
               $("updateStatus").textContent = "已是最新版本。";
               return;
             }
+            const volumes = Math.max((updateInfo.assets || []).length - 2, 0);
             button.textContent = `安装更新 v${updateInfo.version}`;
-            $("updateStatus").textContent = `发现新版本 v${updateInfo.version}（完整安装包）。`;
+            $("updateStatus").textContent =
+              `发现新版本 v${updateInfo.version}：完整安装包 + ${volumes} 个数据分卷（共 ${formatBytes(updateInfo.totalBytes)}），需全部下载校验。`;
             return;
           }
-          $("updateStatus").textContent = "正在下载完整包并校验 SHA256…";
+          $("updateStatus").textContent = "正在下载 Setup、数据分卷与 SHA256SUMS（下载完成后逐文件校验）…";
           await bridge.invoke("download_and_install", { info: updateInfo });
         } catch (err) {
           $("updateStatus").textContent = "更新失败：" + err;

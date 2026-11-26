@@ -145,6 +145,14 @@
           "应用即将关闭，安装程序将自动完成更新并重新启动。";
       }
     });
+    listen("update-progress", function (event) {
+      var node = document.getElementById("updateStatus");
+      var payload = event.payload || {};
+      if (!node) return;
+      var percent = Math.round((payload.ratio || 0) * 100);
+      node.textContent = "正在下载 " + (payload.file || "更新资产") +
+        "（" + (payload.index || 0) + "/" + (payload.total || 0) + "，已完成 " + percent + "%）";
+    });
   }
 
   if (document.readyState === "loading") {

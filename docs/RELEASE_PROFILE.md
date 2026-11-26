@@ -71,7 +71,7 @@
 - 全局命令 `docscan`：安装器把 `$INSTDIR\docscan.cmd` 注册到 HKCU `Environment\Path`，卸载时精确移除；shim 调 `<InstallDir>\app\runtime\python.exe <InstallDir>\app\docscan_swift\cli.py`。
 - 端口文件：服务启动写 `<data_dir>/.server_port`（纯数字），退出清理；CLI 探测 `/api/health` 后才使用，2 秒短超时。
 - CLI 子命令：`inspect / tasks / pages / download / models / model / engines / batch / serve / system`；退出码 0/1/2/3，JSON 输出为 `Result` 信封。
-- 更新：单一完整包资产 `DocScan-Swift-Setup-v<version>.exe`，`/S /RELAUNCH` 补自更新第 7 步；不做增量回退。详见 `docs/UPDATE_ROUTE.md`。
+- 更新：完整资产集 `DocScan-Swift-Setup-v<version>.exe` + `DocScan-Swift-Data.7z.001..NNN` + `SHA256SUMS` 全部下载并逐文件校验后，以 `/S /RELAUNCH` 补自更新第 7 步；不做增量回退。详见 `docs/UPDATE_ROUTE.md`。
 
 ## 6. 产物
 

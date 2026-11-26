@@ -59,3 +59,38 @@ def test_ci_workflow_uses_full_installer_and_app_pid() -> None:
     assert "'/S','/RELAUNCH'" in workflow
     assert "$appPid" in workflow
     assert "$pid =" not in workflow
+
+
+def test_rust_resolves_full_asset_set_with_volumes_and_sums() -> None:
+    updater = read("desktop/src-tauri/src/updater.rs")
+    assert 'const DATA_PREFIX: &str = "DocScan-Swift-Data.7z.";' in updater
+    assert "volume_number" in updater
+    assert "断号" in updater
+    assert "parse_sums" in updater
+    assert "verify_downloads" in updater
+
+
+def test_rust_downloads_all_assets_into_version_dir_with_atomic_rename() -> None:
+    updater = read("desktop/src-tauri/src/updater.rs")
+    assert '.join("updates")' in updater
+    assert "version_dir" in updater
+    assert '"updates"' in updater
+    assert '.push(".part")' in updater
+    assert "finalize_download" in updater
+    assert "std::fs::rename" in updater
+    # 大分卷不允许整体读进内存：只允许流式下载 + 读小型 SHA256SUMS 文本。
+    production = updater.split("#[cfg(test)]", 1)[0]
+    assert "read_to_end" not in production
+    assert "std::fs::read(&" not in production
+    assert "std::fs::read_to_string" in production
+
+
+def test_ci_workflow_downloads_and_verifies_every_volume() -> None:
+    workflow = read(".github/workflows/verify-relaunch.yml")
+    assert '"DocScan-Swift-Data.7z.*"' in workflow
+    assert "DocScan-Swift-Data.7z.001" in workflow
+    assert "分卷断号" in workflow
+    assert "Get-FileHash" in workflow
+    assert "SHA256SUMS 缺少" in workflow
+    assert "缺少资产" in workflow
+    assert "Wait-Process -Timeout 1800" in workflow

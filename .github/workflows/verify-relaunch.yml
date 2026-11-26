@@ -1,7 +1,10 @@
 name: Verify Auto-Relaunch
 
 # 自更新第 7 步端到端验收：在 GitHub runner 上真跑 NSIS /S /RELAUNCH。
-# runner 从 Release 内网直取完整包；新 workflow push 后约 20 秒才可被 gh workflow run 索引。
+# runner 从 Release 取完整资产集（Setup + Data 全部分卷 + SHA256SUMS）：
+# 安装器只从 $EXEDIR 读取 DocScan-Swift-Data.7z.001..NNN，缺卷会 Abort，
+# 所以必须先落齐全部资产并逐文件校验 SHA256，再执行静默安装。
+# 新 workflow push 后约 20 秒才可被 gh workflow run 索引。
 
 on:
   workflow_dispatch:
@@ -32,7 +35,7 @@ jobs:
           "version=$ver" >> $env:GITHUB_OUTPUT
           Write-Host "target: tag=$tag version=$ver"
 
-      - name: Download full installer from Release
+      - name: Download full asset set from Release
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -40,26 +43,63 @@ jobs:
           $ver = "${{ steps.target.outputs.version }}"
           New-Item -ItemType Directory -Path 'dist/verify' -Force | Out-Null
           gh release download "${{ steps.target.outputs.tag }}" --repo "${{ github.repository }}" `
-            --pattern "DocScan-Swift-Setup-v$ver.exe" --pattern "SHA256SUMS" --dir 'dist/verify'
-          if ($LASTEXITCODE -ne 0) { throw "下载完整安装包失败" }
+            --pattern "DocScan-Swift-Setup-v$ver.exe" `
+            --pattern "DocScan-Swift-Data.7z.*" `
+            --pattern "SHA256SUMS" --dir 'dist/verify' --clobber
+          if ($LASTEXITCODE -ne 0) { throw "下载完整资产集失败" }
+
           $exe = "dist/verify/DocScan-Swift-Setup-v$ver.exe"
           if (-not (Test-Path -LiteralPath $exe)) { throw "未见安装包: $exe" }
-          Get-Item -LiteralPath $exe | Select-Object Name, Length | Format-Table
+          if (-not (Test-Path -LiteralPath 'dist/verify/SHA256SUMS')) { throw "未见 SHA256SUMS" }
+          $volumes = @(Get-ChildItem -LiteralPath 'dist/verify' -Filter 'DocScan-Swift-Data.7z.*' -File | Sort-Object Name)
+          if ($volumes.Count -eq 0) { throw "未下载任何数据分卷" }
+          if (-not (Test-Path -LiteralPath 'dist/verify/DocScan-Swift-Data.7z.001')) { throw "缺少首卷 DocScan-Swift-Data.7z.001" }
+          Get-ChildItem -LiteralPath 'dist/verify' -File | Select-Object Name, Length | Format-Table
 
-      - name: Verify SHA256 from SHA256SUMS
+      - name: Assert data volumes are contiguous
         shell: pwsh
         run: |
-          $ver = "${{ steps.target.outputs.version }}"
-          $exe = "dist/verify/DocScan-Swift-Setup-v$ver.exe"
-          $sums = 'dist/verify/SHA256SUMS'
-          if (-not (Test-Path -LiteralPath $sums)) { throw "未见 SHA256SUMS" }
-          $name = Split-Path -Leaf $exe
-          $line = Get-Content -LiteralPath $sums | Where-Object { $_ -match "\s$([regex]::Escape($name))$" } | Select-Object -First 1
-          if (-not $line) { throw "SHA256SUMS 缺少 $name" }
-          $expected = ($line -split '\s+')[0].ToLowerInvariant()
-          $actual = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
-          if ($expected -ne $actual) { throw "SHA256 不匹配: expected=$expected actual=$actual" }
-          Write-Host "SHA256 ok: $actual"
+          $volumes = @(Get-ChildItem -LiteralPath 'dist/verify' -Filter 'DocScan-Swift-Data.7z.*' -File | Sort-Object Name)
+          $expected = 1
+          foreach ($v in $volumes) {
+            if ($v.Name -match '^DocScan-Swift-Data\.7z\.(\d{3})$') {
+              $n = [int]$Matches[1]
+            } else {
+              throw "分卷命名非法: $($v.Name)"
+            }
+            if ($n -ne $expected) { throw "分卷断号: 期望 $expected，实际 $($v.Name)" }
+            $expected++
+          }
+          Write-Host ("PASS: 数据分卷连续 001..{0:D3}，共 {1} 卷" -f ($expected - 1), $volumes.Count)
+
+      - name: Verify SHA256 of Setup and every volume
+        shell: pwsh
+        run: |
+          $map = @{}
+          foreach ($line in Get-Content -LiteralPath 'dist/verify/SHA256SUMS') {
+            $t = $line.Trim()
+            if (-not $t -or $t.StartsWith('#')) { continue }
+            $parts = $t -split '\s+', 2
+            if ($parts.Count -ne 2) { throw "SHA256SUMS 行格式错误: $line" }
+            $hash = $parts[0].ToLowerInvariant()
+            if ($hash -notmatch '^[0-9a-f]{64}$') { throw "SHA256SUMS 校验值格式错误: $line" }
+            $name = $parts[1].TrimStart('*')
+            if ($map.ContainsKey($name)) { throw "SHA256SUMS 重复列出 $name" }
+            $map[$name] = $hash
+          }
+          if ($map.Count -eq 0) { throw "SHA256SUMS 为空" }
+
+          $files = @(Get-ChildItem -LiteralPath 'dist/verify' -File | Where-Object { $_.Name -ne 'SHA256SUMS' })
+          foreach ($f in $files) { if (-not $map.ContainsKey($f.Name)) { throw "SHA256SUMS 缺少 $($f.Name)" } }
+          foreach ($name in $map.Keys) { if (-not (Test-Path -LiteralPath (Join-Path 'dist/verify' $name))) { throw "缺少资产 $name" } }
+
+          foreach ($f in $files) {
+            $expected = $map[$f.Name]
+            $actual = (Get-FileHash -LiteralPath $f.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($expected -ne $actual) { throw "SHA256 不匹配: $($f.Name) expected=$expected actual=$actual" }
+            Write-Host "  ok $($f.Name) $actual"
+          }
+          Write-Host ("PASS: Setup + 全部分卷共 {0} 个资产全部通过 SHA256 校验" -f $files.Count)
 
       - name: No pre-existing app (clean runner sanity)
         shell: pwsh
@@ -76,7 +116,7 @@ jobs:
           $exe = (Resolve-Path "dist/verify/DocScan-Swift-Setup-v$ver.exe").Path
           Write-Host "launching installer with /S /RELAUNCH: $exe"
           $p = Start-Process -FilePath $exe -ArgumentList '/S','/RELAUNCH' -PassThru
-          $p | Wait-Process -Timeout 900 -ErrorAction Stop
+          $p | Wait-Process -Timeout 1800 -ErrorAction Stop
           Write-Host "installer exited with code $($p.ExitCode)"
 
       - name: Assert app auto-relaunched

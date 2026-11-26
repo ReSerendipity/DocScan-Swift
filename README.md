@@ -84,7 +84,7 @@ docscan system gpu --json
 
 ## 桌面更新
 
-客户端「检查更新」与官网下载共用同一个完整 NSIS 安装包，下载后校验 `SHA256SUMS`，以 `/S /RELAUNCH` 静默安装并由安装器自动重启应用；不维护增量包第二套资产。详见 [docs/UPDATE_ROUTE.md](docs/UPDATE_ROUTE.md)。
+客户端「检查更新」与官网下载共用同一套完整资产：`DocScan-Swift-Setup-v<version>.exe` + `DocScan-Swift-Data.7z.001..NNN` + `SHA256SUMS`；全部下载到 `%LOCALAPPDATA%\DocScan-Swift\updates\<version>`，逐文件校验 SHA256 后以 `/S /RELAUNCH` 静默安装并由安装器自动重启应用；不维护增量包第二套资产。详见 [docs/UPDATE_ROUTE.md](docs/UPDATE_ROUTE.md)。
 
 ## 无模型开发模式
 
