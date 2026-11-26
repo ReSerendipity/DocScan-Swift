@@ -127,12 +127,11 @@ class TaskManager:
 
         `wait()` 返回后调用方会立刻按 task.json 判定状态（例如 batch resume），
         先置位再落盘会让它读到上一次 RUNNING 快照，与内存终态不一致。
+        落盘失败时异常直接上抛、不置位 done_event：宁可让等待者超时，也不放出
+        磁盘尚未终态的假完成信号（fail-fast）。
         """
-        try:
-            self._persist(record)
-        finally:
-            # 落盘失败时也要放开等待者，避免 wait() 静默挂到超时。
-            record.done_event.set()
+        self._persist(record)
+        record.done_event.set()
 
     def cancel_marker(self, task_id: str) -> Path:
         return self.tasks_dir / task_id / "cancel.flag"

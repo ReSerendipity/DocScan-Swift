@@ -12,7 +12,7 @@ import pytest
 from docscan_swift.adapters.base import Block, OCRResult
 from docscan_swift.adapters.lighton import LightOnAdapter
 from docscan_swift.errors import AdapterError, TaskStateError
-from docscan_swift.tasks import TaskManager
+from docscan_swift.tasks import TERMINAL_STATUSES, TaskManager
 from tests.fakes import FakeAdapter
 from tests.helpers import make_png, make_settings
 
@@ -359,3 +359,38 @@ def test_cancel_before_pickup_sets_done_event_only_after_terminal_persist(
     assert results[0]["status"] == "CANCELLED"
     assert _disk_status(manager, queued["id"]) == "CANCELLED"
     manager.wait(running["id"], timeout=5.0)
+
+
+def test_terminal_persist_failure_never_releases_waiters(tmp_path: Path, manager_factory):
+    manager = manager_factory(FakeAdapter(error=AdapterError("model crashed")))
+    finished = threading.Event()
+    original_run = manager._run
+
+    def run(record) -> None:
+        try:
+            original_run(record)
+        finally:
+            finished.set()
+
+    manager._run = run
+
+    original_persist = manager._persist
+
+    def failing_persist(record) -> None:
+        if record.status in TERMINAL_STATUSES:
+            raise OSError("disk full")
+        original_persist(record)
+
+    manager._persist = failing_persist
+
+    data = make_png(tmp_path / "sample.png")
+    task = manager.create(data, "sample.png", "image/png", "complex")
+    assert finished.wait(timeout=5)
+
+    # 终态落盘失败：内存判定 FAILED，但不得置位 done_event，也不得让磁盘出现终态。
+    record = manager._tasks[task["id"]]
+    assert record.status == "FAILED"
+    assert not record.done_event.is_set()
+    disk = _disk_status(manager, task["id"])
+    assert disk == "RUNNING"
+    assert disk not in TERMINAL_STATUSES
