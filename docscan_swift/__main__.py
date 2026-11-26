@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import atexit
 import json
 from dataclasses import replace
 from functools import partial
@@ -30,6 +31,10 @@ def main() -> None:
         return
     print(f"DocScan-Swift: http://127.0.0.1:{settings.port}", flush=True)
     print(f"Task data: {settings.data_dir}", flush=True)
+    from docscan_swift.portfile import clear_port, write_port
+
+    write_port(settings.port, settings.data_dir)
+    atexit.register(clear_port, settings.data_dir)
     uvicorn.run(partial(create_app, settings=settings), factory=True, host="127.0.0.1", port=settings.port, log_level="info")
 
 

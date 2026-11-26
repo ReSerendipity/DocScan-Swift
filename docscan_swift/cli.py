@@ -170,6 +170,31 @@ def _dispatch(args: argparse.Namespace, global_args: dict[str, Any], as_json: bo
 
         return Result.success_result(system_config(), command=label)
 
+    if command == "system" and action == "health":
+        from docscan_swift.cli_service import system_health
+
+        return Result.success_result(
+            system_health(explicit=global_args.get("--server"), no_remote=bool(global_args.get("--no-remote"))),
+            command=label,
+        )
+
+    if command == "system" and action == "gpu":
+        from docscan_swift.cli_service import system_gpu
+
+        return Result.success_result(system_gpu(), command=label)
+
+    if command == "serve":
+        from docscan_swift.cli_service import serve
+
+        return Result.success_result(
+            serve(
+                host=args.host,
+                port=args.port,
+                write_port_file=not args.no_port_file,
+            ),
+            command=label,
+        )
+
     if command == "tasks" and action == "_worker":
         from docscan_swift.cli_service import worker_from_request
 
@@ -256,7 +281,7 @@ def _dispatch(args: argparse.Namespace, global_args: dict[str, Any], as_json: bo
         return Result.success_result(batch_resume(args.limit), command=label)
 
     return Result.failure(
-        f"{label} 尚未实现（P0/P1 已交付 inspect / models / system / tasks / pages / download）",
+        f"{label} 尚未实现（P0-P4 已交付 inspect / tasks / pages / download / models / engines / model / batch / serve / system）",
         "RUNTIME_ERROR",
         command=label,
     )

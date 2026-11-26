@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import argparse
+import atexit
 import os
 import sys
 from dataclasses import replace
@@ -69,6 +70,11 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     settings = replace(Settings.from_env(), port=args.port)
+    # 端口文件供 CLI 复用常驻服务；CLI 使用前仍会探测 /api/health，陈旧文件不会误用。
+    from docscan_swift.portfile import clear_port, write_port
+
+    write_port(settings.port, settings.data_dir)
+    atexit.register(clear_port, settings.data_dir)
     app = create_app(settings)
     uvicorn.run(app, host=args.host, port=args.port, log_level="info")
     return 0

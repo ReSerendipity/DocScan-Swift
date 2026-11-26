@@ -6,6 +6,7 @@ P0 先落 inspect / models / system，后续阶段在此扩展。
 
 from __future__ import annotations
 
+import atexit
 import json
 import os
 import re
@@ -14,15 +15,20 @@ import subprocess
 import sys
 import time
 import uuid
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 from typing import Any, Callable
+from urllib.error import URLError
+from urllib.request import urlopen
+
+import uvicorn
 
 from docscan_swift.adapters import LightOnAdapter, PaddleAdapter
 from docscan_swift.config import Settings
 from docscan_swift.documents import inspect_document, sniff_media_type
 from docscan_swift.errors import ModelNotReadyError, TaskNotFoundError, TaskStateError
 from docscan_swift.models import get_model, load_manifest
+from docscan_swift.portfile import clear_port, read_port, write_port
 
 TERMINAL_STATUSES = {"SUCCEEDED", "FAILED", "CANCELLED", "NOT_READY"}
 _MEDIA_EXTENSIONS = {"image/png": ".png", "image/jpeg": ".jpg", "application/pdf": ".pdf"}
@@ -481,3 +487,93 @@ def batch_resume(limit: int = 10, settings: Settings | None = None) -> dict[str,
         except Exception as exc:  # noqa: BLE001 - 批量操作逐项收口，不中断其它任务
             failures.append({"task_id": task_id, "error": f"{type(exc).__name__}: {exc}"})
     return {"resumed": resumed, "failures": failures, "count": len(resumed)}
+
+
+# ---------------------------------------------------------------- P4：服务与系统 ----
+
+
+def discover_server_url(
+    settings: Settings | None = None,
+    explicit: str | None = None,
+    *,
+    no_remote: bool = False,
+    timeout: float = 2.0,
+) -> str | None:
+    """显式 URL > 环境变量 > 端口文件；探测 /api/health，2 秒短超时。"""
+    if no_remote:
+        return None
+    settings = settings or get_settings()
+    candidates: list[str] = []
+    raw = explicit or os.environ.get("DOCSCAN_CLI_SERVER", "").strip()
+    if raw:
+        candidates.append(raw.rstrip("/"))
+    else:
+        port = read_port(settings.data_dir)
+        if port:
+            candidates.append(f"http://127.0.0.1:{port}")
+    for base in candidates:
+        try:
+            with urlopen(f"{base}/api/health", timeout=timeout) as response:
+                if response.status != 200:
+                    continue
+                payload = json.loads(response.read(4096).decode("utf-8"))
+            if isinstance(payload, dict) and payload.get("status") == "ok":
+                return base
+        except (OSError, URLError, ValueError, TimeoutError):
+            continue
+    return None
+
+
+def system_health(
+    settings: Settings | None = None,
+    explicit: str | None = None,
+    *,
+    no_remote: bool = False,
+) -> dict[str, Any]:
+    settings = settings or get_settings()
+    base = discover_server_url(settings, explicit, no_remote=no_remote)
+    if base is None:
+        return {"status": "unavailable", "server": None, "detail": "未发现可用的常驻服务"}
+    with urlopen(f"{base}/api/health", timeout=2.0) as response:
+        payload = json.loads(response.read(4096).decode("utf-8"))
+    return {"status": "ok", "server": base, "payload": payload}
+
+
+def system_gpu() -> dict[str, Any]:
+    try:
+        import paddle  # type: ignore[import-not-found]
+    except Exception as exc:  # noqa: BLE001 - 环境探测失败必须显式报告
+        return {"available": False, "detail": f"Paddle 不可用：{type(exc).__name__}: {exc}"}
+    payload: dict[str, Any] = {
+        "available": True,
+        "version": getattr(paddle, "__version__", ""),
+        "cuda_compiled": bool(paddle.is_compiled_with_cuda()),
+    }
+    try:
+        payload["device_count"] = int(paddle.cuda.device_count())
+    except Exception:  # noqa: BLE001 - 某些 CPU 构建没有该接口
+        payload["device_count"] = 0
+    return payload
+
+
+def serve(
+    host: str = "127.0.0.1",
+    port: int | None = None,
+    settings: Settings | None = None,
+    *,
+    write_port_file: bool = True,
+) -> dict[str, Any]:
+    from docscan_swift.api import create_app
+
+    settings = settings or get_settings()
+    if port is not None:
+        if not 1 <= port <= 65535:
+            raise ValueError("--port 必须在 1 到 65535 之间")
+        settings = replace(settings, port=port)
+    if write_port_file:
+        write_port(settings.port, settings.data_dir)
+        atexit.register(clear_port, settings.data_dir)
+    uvicorn.run(
+        create_app(settings), host=host, port=settings.port, log_level="info"
+    )
+    return {"host": host, "port": settings.port}
