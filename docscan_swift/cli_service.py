@@ -405,6 +405,37 @@ def models_show(model_id: str, settings: Settings | None = None) -> dict[str, An
     }
 
 
+def model_status(settings: Settings | None = None) -> dict[str, Any]:
+    payload = models_list(settings)
+    return {
+        "models": [
+            {"id": item["id"], "status": item["readiness_status"], "detail": item["readiness_detail"]}
+            for item in payload["models"]
+        ]
+    }
+
+
+def model_load(model_id: str, settings: Settings | None = None) -> dict[str, Any]:
+    settings = settings or get_settings()
+    if not isinstance(model_id, str) or not model_id.strip():
+        raise ValueError("模型 id 不能为空（例如 complex / light）")
+    adapters = build_adapters(settings)
+    if model_id not in adapters:
+        raise ValueError(f"未知模型 {model_id!r}；可选：complex、light")
+    adapter = adapters[model_id]
+    status = adapter.status()
+    if status.status != "READY":
+        raise ModelNotReadyError(f"模型 {model_id} 未就绪：{status.detail}")
+    warmup = getattr(adapter, "_get_pipeline", None)
+    if callable(warmup):
+        warmup()
+    return {
+        "model_id": model_id,
+        "status": "LOADED",
+        "note": "CLI 每条命令独立进程；模型不跨命令保持，复用请启动常驻服务。",
+    }
+
+
 def engines_list(settings: Settings | None = None) -> dict[str, Any]:
     settings = settings or get_settings()
     manifest = load_manifest()

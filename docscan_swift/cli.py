@@ -235,6 +235,16 @@ def _dispatch(args: argparse.Namespace, global_args: dict[str, Any], as_json: bo
 
         return Result.success_result(models_show(args.model_id), command=label)
 
+    if command == "model" and action == "status":
+        from docscan_swift.cli_service import model_status
+
+        return Result.success_result(model_status(), command=label)
+
+    if command == "model" and action == "load":
+        from docscan_swift.cli_service import model_load
+
+        return Result.success_result(model_load(args.model_id), command=label)
+
     if command == "engines" and action == "list":
         from docscan_swift.cli_service import engines_list
 
