@@ -55,7 +55,7 @@ function Remove-TreeFast([string]$Path) {
     if (-not (Test-Path -LiteralPath $Path)) { return }
     $full = (Resolve-Path -LiteralPath $Path).Path
     if ($full.Length -lt 12) { throw "拒绝删除可疑路径：$full" }
-    & cmd /c "rmdir /s /q `"$full`"" 2>$null | Out-Null
+    $null = Invoke-NativeSoft 'cmd' @('/c', "rmdir /s /q `"$full`"")
 }
 function Copy-TreeBulk([string]$Source, [string]$Dest, [string[]]$ExcludeDirs = @(), [string[]]$ExcludeFiles = @()) {
     if (-not (Test-Path -LiteralPath $Source)) { throw "源不存在：$Source" }
@@ -63,8 +63,8 @@ function Copy-TreeBulk([string]$Source, [string]$Dest, [string[]]$ExcludeDirs = 
     $roboArgs = @($Source, $Dest, '/E', '/NFL', '/NDL', '/NJH', '/NJS', '/NP', '/R:1', '/W:1')
     if ($ExcludeDirs.Count -gt 0) { $roboArgs += '/XD'; $roboArgs += $ExcludeDirs }
     if ($ExcludeFiles.Count -gt 0) { $roboArgs += '/XF'; $roboArgs += $ExcludeFiles }
-    $out = & robocopy @roboArgs 2>&1
-    if ($LASTEXITCODE -ge 8) { throw "robocopy 失败（$LASTEXITCODE）：$($out | Select-Object -Last 5)" }
+    $r = Invoke-NativeSoft 'robocopy' $roboArgs
+    if ($r.Code -ge 8) { throw "robocopy 失败（$($r.Code)）：$(($r.Output | Select-Object -Last 5) -join ' ')" }
 }
 function Get-TreeStats([string]$Path) {
     $files = @(Get-ChildItem -LiteralPath $Path -Recurse -File -Force -ErrorAction SilentlyContinue)
@@ -74,10 +74,9 @@ function Get-TreeStats([string]$Path) {
 }
 function Invoke-Logged([string]$Name, [string]$LogDir, [string]$Exe, [string[]]$Arguments) {
     $log = Join-Path $LogDir "$Name.log"
-    $output = & $Exe @Arguments 2>&1
-    $code = $LASTEXITCODE
-    Write-Utf8Log $log @($output)
-    return [pscustomobject]@{ Code = $code; Output = @($output) }
+    $r = Invoke-NativeSoft $Exe $Arguments
+    Write-Utf8Log $log @($r.Output)
+    return $r
 }
 function Get-ShellVersion([string]$ExePath) {
     return (Get-Item -LiteralPath $ExePath).VersionInfo.ProductVersion
@@ -86,6 +85,19 @@ function Write-Utf8Log([string]$Path, [object[]]$Lines) {
     $text = ((@($Lines) | ForEach-Object { [string]$_ }) -join "`r`n")
     if ($text.Length -gt 0) { $text += "`r`n" }
     [System.IO.File]::WriteAllText($Path, $text, (New-Object System.Text.UTF8Encoding($false)))
+}
+function Invoke-NativeSoft([string]$Exe, [string[]]$Arguments) {
+    # Windows PowerShell 5.1 在 $ErrorActionPreference='Stop' 时会把重定向的原生 stderr
+    # 包装成 NativeCommandError 并终止脚本；这里局部降为 Continue，仍用退出码判定失败。
+    $old = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $output = & $Exe @Arguments 2>&1
+        $code = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $old
+    }
+    return [pscustomobject]@{ Code = $code; Output = @($output) }
 }
 
 # ---------------------------------------------------------------- 环境 ----
@@ -178,11 +190,14 @@ if ($ReuseRuntime -and (Test-Path -LiteralPath (Join-Path $runtimeDir 'python.ex
 
 $runtimePython = Join-Path $runtimeDir 'python.exe'
 if (-not (Test-Path -LiteralPath $runtimePython)) { throw "runtime 缺少 python.exe：$runtimeDir" }
-$probe = & $runtimePython -B -c "import sys, fastapi, uvicorn, paddle, paddleocr, paddlex, pypdfium2, PIL; print('runtime_ok', sys.version.split()[0], 'paddle', paddle.__version__, 'cuda', paddle.is_compiled_with_cuda())" 2>&1
-if ($LASTEXITCODE -ne 0) { throw ("runtime 冒烟失败：" + ($probe -join "`n")) }
+$probeCode = "import sys, fastapi, uvicorn, paddle, paddleocr, paddlex, pypdfium2, PIL; print('runtime_ok', sys.version.split()[0], 'paddle', paddle.__version__, 'cuda', paddle.is_compiled_with_cuda())"
+$r = Invoke-NativeSoft $runtimePython @('-B', '-c', $probeCode)
+$probe = $r.Output
+if ($r.Code -ne 0) { throw ("runtime 冒烟失败：" + ($probe -join "`n")) }
 Write-Host "    · $probe"
-$torchProbe = & $runtimePython -B -c "import importlib.util as u; print('torch_present', u.find_spec('torch') is not None)" 2>&1
-if ($LASTEXITCODE -ne 0 -or ($torchProbe -join '').Trim() -ne 'torch_present False') {
+$r = Invoke-NativeSoft $runtimePython @('-B', '-c', "import importlib.util as u; print('torch_present', u.find_spec('torch') is not None)")
+$torchProbe = $r.Output
+if ($r.Code -ne 0 -or ($torchProbe -join '').Trim() -ne 'torch_present False') {
     throw ("runtime 混入 torch 或探测失败：" + ($torchProbe -join "`n"))
 }
 Write-Host '    · torch 未安装（符合 Paddle-only 边界）'
@@ -330,23 +345,24 @@ foreach ($f in $stale) { Remove-Item -LiteralPath $f.FullName -Force }
 Remove-Item -LiteralPath (Join-Path $distDir "DocScan-Swift-Setup-v$Version.exe") -Force -ErrorAction SilentlyContinue
 Push-Location $stagingDir
 try {
-    $out = & $sevenZip a -t7z "-mx=$Level" "-v${maxBytes}b" $archiveBase 'app' -bso0 -bsp0 2>&1
-    if ($LASTEXITCODE -ne 0) { throw ("7z 打包失败（$LASTEXITCODE）：" + ($out -join "`n")) }
+    $r = Invoke-NativeSoft $sevenZip @('a', '-t7z', "-mx=$Level", "-v${maxBytes}b", $archiveBase, 'app', '-bso0', '-bsp0')
+    if ($r.Code -ne 0) { throw ("7z 打包失败（$($r.Code)）：" + ($r.Output -join "`n")) }
 } finally {
     Pop-Location
 }
 $volumes = @(Get-ChildItem -LiteralPath $distDir -Filter 'DocScan-Swift-Data.7z.*' -File | Sort-Object Name)
 if ($volumes.Count -eq 0) { throw '未生成任何数据分卷' }
 $firstVolume = $volumes[0].FullName
-$out = & $sevenZip t $firstVolume -bso0 -bsp0 2>&1
-if ($LASTEXITCODE -ne 0) { throw ("7z t 回读失败（$LASTEXITCODE）：" + ($out -join "`n")) }
+$r = Invoke-NativeSoft $sevenZip @('t', $firstVolume, '-bso0', '-bsp0')
+if ($r.Code -ne 0) { throw ("7z t 回读失败（$($r.Code)）：" + ($r.Output -join "`n")) }
 foreach ($v in $volumes) {
     if ($v.Length -gt 1900MB) { throw "分卷 $($v.Name) 超过 1900MB" }
     Write-Host ("    · {0} {1}" -f $v.Name, (Format-Size $v.Length))
 }
 Write-Host '    · 7z t 回读通过'
-$cacheList = & $sevenZip l $firstVolume -bso0 -bsp0 2>&1
-if ($LASTEXITCODE -ne 0) { throw "7z l 失败（$LASTEXITCODE）" }
+$r = Invoke-NativeSoft $sevenZip @('l', $firstVolume, '-bso0', '-bsp0')
+if ($r.Code -ne 0) { throw "7z l 失败（$($r.Code)）" }
+$cacheList = $r.Output
 $cacheHits = @($cacheList | Select-String -Pattern '__pycache__|\.pyc$')
 if ($cacheHits.Count -gt 0) { throw "数据卷含字节码缓存 $($cacheHits.Count) 项，拒绝出包" }
 $weightHits = @($cacheList | Select-String -Pattern '\.(safetensors|pdparams|pdmodel|pdiparams|onnx|pt|ckpt)$')
@@ -371,19 +387,21 @@ if ($SkipInstaller) {
     if (-not (Test-Path -LiteralPath $nsi)) { throw "缺少 $nsi" }
     $sizeKb = [int]([math]::Ceiling($stagingStats.Bytes / 1KB))
 
-    $out = & $makensis `
-        "/DAPP_VERSION=$Version" `
-        "/DSRC_DIR=$stagingDir" `
-        "/DOUT_DIR=$distDir" `
-        "/DSRC_DATA_DIR=$distDir" `
-        "/DSRC_SHELL=$stagedShell" `
-        "/DSRC_7Z=$sevenZipExe" `
-        "/DSRC_7ZDLL=$sevenZipDll" `
-        "/DAPP_ICON=$icon" `
-        "/DAPP_SIZE_KB=$sizeKb" `
-        $nsi 2>&1
-    Write-Utf8Log (Join-Path $logDir 'makensis.log') @($out)
-    if ($LASTEXITCODE -ne 0) { throw ("makensis 失败（$LASTEXITCODE），日志：$logDir\makensis.log`n" + (($out | Select-Object -Last 15) -join "`n")) }
+    $nsisArgs = @(
+        "/DAPP_VERSION=$Version",
+        "/DSRC_DIR=$stagingDir",
+        "/DOUT_DIR=$distDir",
+        "/DSRC_DATA_DIR=$distDir",
+        "/DSRC_SHELL=$stagedShell",
+        "/DSRC_7Z=$sevenZipExe",
+        "/DSRC_7ZDLL=$sevenZipDll",
+        "/DAPP_ICON=$icon",
+        "/DAPP_SIZE_KB=$sizeKb",
+        $nsi
+    )
+    $r = Invoke-NativeSoft $makensis $nsisArgs
+    Write-Utf8Log (Join-Path $logDir 'makensis.log') @($r.Output)
+    if ($r.Code -ne 0) { throw ("makensis 失败（$($r.Code)），日志：$logDir\makensis.log`n" + (($r.Output | Select-Object -Last 15) -join "`n")) }
     if (-not (Test-Path -LiteralPath $setupExe)) { throw "未生成安装器：$setupExe" }
     $setupVersion = (Get-Item -LiteralPath $setupExe).VersionInfo.ProductVersion
     if ($setupVersion -ne $Version) { throw "安装器 ProductVersion=$setupVersion != $Version" }

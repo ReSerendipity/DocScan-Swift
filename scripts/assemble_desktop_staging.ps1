@@ -37,13 +37,32 @@ function Remove-TreeFast([string]$Path) {
     if (-not (Test-Path -LiteralPath $Path)) { return }
     $full = (Resolve-Path -LiteralPath $Path).Path
     if ($full.Length -lt 12) { throw "拒绝删除可疑路径：$full" }
-    & cmd /c "rmdir /s /q `"$full`"" 2>$null | Out-Null
+    $null = Invoke-NativeSoft 'cmd' @('/c', "rmdir /s /q `"$full`"")
 }
 function Copy-TreeBulk([string]$Source, [string]$Dest) {
     if (-not (Test-Path -LiteralPath $Source)) { throw "源不存在：$Source" }
     New-Item -ItemType Directory -Path $Dest -Force | Out-Null
-    $out = & robocopy $Source $Dest /E /NFL /NDL /NJH /NJS /NP /R:1 /W:1 2>&1
-    if ($LASTEXITCODE -ge 8) { throw "robocopy 失败（$LASTEXITCODE）：$($out | Select-Object -Last 5)" }
+    $r = Invoke-NativeSoft 'robocopy' @($Source, $Dest, '/E', '/NFL', '/NDL', '/NJH', '/NJS', '/NP', '/R:1', '/W:1')
+    if ($r.Code -ge 8) { throw "robocopy 失败（$($r.Code)）：$(($r.Output | Select-Object -Last 5) -join ' ')" }
+}
+function Get-TreeStats([string]$Path) {
+    $files = @(Get-ChildItem -LiteralPath $Path -Recurse -File -Force -ErrorAction SilentlyContinue)
+    $bytes = [long]0
+    foreach ($f in $files) { $bytes += $f.Length }
+    return [pscustomobject]@{ Files = $files.Count; Bytes = $bytes }
+}
+function Invoke-NativeSoft([string]$Exe, [string[]]$Arguments) {
+    # Windows PowerShell 5.1 在 $ErrorActionPreference='Stop' 时会把重定向的原生 stderr
+    # 包装成 NativeCommandError 并终止脚本；这里局部降为 Continue，仍用退出码判定失败。
+    $old = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $output = & $Exe @Arguments 2>&1
+        $code = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $old
+    }
+    return [pscustomobject]@{ Code = $code; Output = @($output) }
 }
 function Get-TreeStats([string]$Path) {
     $files = @(Get-ChildItem -LiteralPath $Path -Recurse -File -Force -ErrorAction SilentlyContinue)
@@ -123,8 +142,9 @@ if ($SkipRuntime) {
     if (-not (Test-Path -LiteralPath (Join-Path $destRuntime 'python.exe'))) {
         throw "runtime 复制后缺少 python.exe：$destRuntime"
     }
-    $probe = & (Join-Path $destRuntime 'python.exe') -B -c "import sys; print(sys.version.split()[0])" 2>&1
-    if ($LASTEXITCODE -ne 0) { throw "staging runtime 无法执行：$probe" }
+    $r = Invoke-NativeSoft (Join-Path $destRuntime 'python.exe') @('-B', '-c', "import sys; print(sys.version.split()[0])")
+    if ($r.Code -ne 0) { throw "staging runtime 无法执行：$($r.Output -join ' ')" }
+    $probe = ($r.Output -join ' ').Trim()
     Write-Host "    · runtime Python $probe"
 
     if (Test-Path -LiteralPath (Join-Path $destRuntime 'Lib\site-packages\torch')) {
