@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import logging
 import tempfile
 import threading
 from pathlib import Path
@@ -106,6 +107,12 @@ class PaddleAdapter(OCRAdapter):
             readiness = self.status()
             if readiness.status != "READY":
                 raise ModelNotReadyError(readiness.detail)
+            logging.getLogger("docscan.model").info(
+                "模型首次加载：PaddleOCR-VL（版面=%s，VLM=%s，设备=%s）",
+                self.settings.paddle_layout_dir,
+                self.settings.paddle_vlm_dir,
+                self.settings.paddle_device,
+            )
             try:
                 from paddleocr import PaddleOCRVL
 
