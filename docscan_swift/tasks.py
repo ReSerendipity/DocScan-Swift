@@ -100,6 +100,31 @@ class TaskManager:
         name = re.sub(r"[\x00-\x1f\x7f]", "", name).strip()
         return (name or "document")[:255]
 
+    def _metadata(self, record: TaskRecord) -> dict[str, Any]:
+        view = record.view()
+        payload = {key: value for key, value in view.items() if key not in {"pages", "progress"}}
+        payload["progress"] = view["progress"]
+        return payload
+
+    def _persist(self, record: TaskRecord) -> None:
+        """把任务视图原子落盘，供 CLI 跨进程查询（不依赖创建任务的进程）。"""
+        path = self.tasks_dir / record.id / "task.json"
+        temp = path.with_name(f"task.json.{uuid.uuid4().hex}.tmp")
+        temp.write_text(
+            json.dumps(self._metadata(record), ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+        for _ in range(20):
+            try:
+                temp.replace(path)
+                return
+            except PermissionError:
+                # 另一个 CLI 进程可能同时在写 cancel 状态，短暂等待后重试。
+                time.sleep(0.05)
+        temp.replace(path)
+
+    def cancel_marker(self, task_id: str) -> Path:
+        return self.tasks_dir / task_id / "cancel.flag"
+
     def create(
         self,
         data: bytes,
@@ -144,6 +169,7 @@ class TaskManager:
         )
         with self._lock:
             self._tasks[task_id] = record
+        self._persist(record)
         self._executor.submit(self._run, record)
         return record.view()
 
@@ -227,7 +253,8 @@ class TaskManager:
         return self.tasks_dir / task_id / f"result.{'md' if output_format == 'markdown' else 'json'}"
 
     def _check_cancel(self, record: TaskRecord) -> None:
-        if record.cancel_event.is_set():
+        # cancel.flag 让另一个进程的 `docscan tasks cancel` 也能中止正在执行的任务。
+        if record.cancel_event.is_set() or self.cancel_marker(record.id).is_file():
             raise _TaskCancelled()
 
     def _check_timeout(self, record: TaskRecord) -> None:
@@ -248,6 +275,7 @@ class TaskManager:
                 "total_segments": total,
                 "percent": round(100 * completed / total) if total else 0,
             }
+        self._persist(record)
 
     def _page_skeleton(self, page: Any, options: dict[str, Any]) -> dict[str, Any]:
         warnings: list[str] = []
@@ -300,8 +328,10 @@ class TaskManager:
             )
             total_segments = sum(len(page.segments) for page in prepared.pages)
             pages = [self._page_skeleton(page, record.options) for page in prepared.pages]
-            for page in pages:
-                page["image_url"] = f"/api/tasks/{record.id}/pages/{page['page_index']}/image"
+            for page_view in pages:
+                page_view["image_url"] = (
+                    f"/api/tasks/{record.id}/pages/{page_view['page_index']}/image"
+                )
             with record.lock:
                 record.pages = pages
             self._progress(record, "checking_model", 0, total_segments)
@@ -315,22 +345,22 @@ class TaskManager:
                     record.status = "NOT_READY"
                     record.error = {"code": "MODEL_NOT_READY", "message": readiness.detail}
                     record.progress["phase"] = "not_ready"
-                    for page in record.pages:
-                        page["status"] = "NOT_READY"
+                    for page_view in record.pages:
+                        page_view["status"] = "NOT_READY"
                 return
 
             completed = 0
-            for page in prepared.pages:
+            for prepared_page in prepared.pages:
                 self._check_cancel(record)
                 self._check_timeout(record)
                 with record.lock:
-                    record.pages[page.index]["status"] = "RUNNING"
+                    record.pages[prepared_page.index]["status"] = "RUNNING"
                 segment_results: list[dict[str, Any]] = []
-                for segment in page.segments:
+                for segment in prepared_page.segments:
                     self._check_cancel(record)
                     self._check_timeout(record)
                     self._progress(record, "ocr", completed, total_segments)
-                    if page.is_blank:
+                    if prepared_page.is_blank:
                         result = OCRResult()
                     else:
                         result = adapter.recognize(segment.image_path, record.options)
@@ -349,23 +379,23 @@ class TaskManager:
                     completed += 1
                     self._progress(record, "ocr", completed, total_segments)
                 page_output = build_page_output(
-                    page.index, page.width, page.height, segment_results
+                    prepared_page.index, prepared_page.width, prepared_page.height, segment_results
                 )
                 page_output.update(
                     {
-                        "page_number": page.index + 1,
-                        "image_url": record.pages[page.index]["image_url"],
-                        "width": page.width,
-                        "height": page.height,
-                        "source_width": page.source_width,
-                        "source_height": page.source_height,
-                        "effective_dpi": page.effective_dpi,
-                        "is_blank": page.is_blank,
+                        "page_number": prepared_page.index + 1,
+                        "image_url": record.pages[prepared_page.index]["image_url"],
+                        "width": prepared_page.width,
+                        "height": prepared_page.height,
+                        "source_width": prepared_page.source_width,
+                        "source_height": prepared_page.source_height,
+                        "effective_dpi": prepared_page.effective_dpi,
+                        "is_blank": prepared_page.is_blank,
                     }
                 )
-                page_output["warnings"] = record.pages[page.index]["warnings"] + page_output["warnings"]
+                page_output["warnings"] = record.pages[prepared_page.index]["warnings"] + page_output["warnings"]
                 with record.lock:
-                    record.pages[page.index] = page_output
+                    record.pages[prepared_page.index] = page_output
             self._check_cancel(record)
             self._progress(record, "writing_results", completed, total_segments)
             task_view = record.view()
@@ -417,15 +447,7 @@ class TaskManager:
                 if record.finished_at is None:
                     record.finished_at = utc_now()
                 record.done_event.set()
-                metadata = {
-                    key: value
-                    for key, value in record.view().items()
-                    if key not in {"pages", "progress"}
-                }
-                metadata["progress"] = record.view()["progress"]
-            (self.tasks_dir / record.id / "task.json").write_text(
-                json.dumps(metadata, ensure_ascii=False, indent=2), encoding="utf-8"
-            )
+            self._persist(record)
 
     def shutdown(self) -> None:
         self._executor.shutdown(wait=False, cancel_futures=True)

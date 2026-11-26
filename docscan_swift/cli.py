@@ -82,15 +82,24 @@ def build_parser() -> argparse.ArgumentParser:
     p_submit.add_argument("--language", default="", help="语言提示（≤64 字符）")
     p_submit.add_argument("--dpi", type=int, default=None, help="PDF 渲染 DPI（72-300）")
     p_submit.add_argument("--no-segment", action="store_true", help="关闭长页纵向分段")
-    p_submit.add_argument("--wait/--no-wait", default=True, help="等待任务进入终态（默认等待）")
+    p_submit.add_argument(
+        "--wait", action=argparse.BooleanOptionalAction, default=True,
+        help="等待任务进入终态（默认等待，--no-wait 立即返回）",
+    )
     p_submit.add_argument("--timeout", type=float, default=1800.0, help="--wait 的最长等待秒数")
     p_submit.add_argument("-o", "--output-dir", default="output", help="产物落盘目录（默认 output/）")
+    p_submit.add_argument(
+        "--allow-fallback",
+        action="store_true",
+        help="light 未就绪时显式回落到 complex（默认不跨引擎回落）",
+    )
     tasks_sub.add_parser("list", help="列出最近任务（读取任务元数据）").add_argument(
         "--limit", type=int, default=20
     )
     tasks_sub.add_parser("get", help="查询单个任务").add_argument("task_id")
     tasks_sub.add_parser("cancel", help="跨进程请求取消任务").add_argument("task_id")
     tasks_sub.add_parser("retry", help="对失败/取消任务发起一次重试").add_argument("task_id")
+    tasks_sub.add_parser("_worker", help=argparse.SUPPRESS).add_argument("request")
 
     p_pages = sub.add_parser("pages", help="页面产物")
     pages_sub = p_pages.add_subparsers(dest="action", required=True)
@@ -160,8 +169,68 @@ def _dispatch(args: argparse.Namespace, global_args: dict[str, Any], as_json: bo
 
         return Result.success_result(system_config(), command=label)
 
+    if command == "tasks" and action == "_worker":
+        from docscan_swift.cli_service import worker_from_request
+
+        return Result.success_result(worker_from_request(args.request), command=label)
+
+    if command == "tasks" and action == "submit":
+        from docscan_swift.cli_service import submit_task_async, submit_task_sync
+
+        params = {
+            "file": args.file,
+            "model": args.model,
+            "language": args.language,
+            "dpi": args.dpi,
+            "no_segment": args.no_segment,
+            "wait": args.wait,
+            "timeout": args.timeout,
+            "output_dir": args.output_dir,
+            "allow_fallback": args.allow_fallback,
+        }
+        data = submit_task_sync(params) if args.wait else submit_task_async(params)
+        return Result.success_result(data, command=label)
+
+    if command == "tasks" and action == "get":
+        from docscan_swift.cli_service import load_task_view
+
+        return Result.success_result(load_task_view(args.task_id), command=label)
+
+    if command == "tasks" and action == "list":
+        from docscan_swift.cli_service import tasks_list
+
+        return Result.success_result(tasks_list(args.limit), command=label)
+
+    if command == "tasks" and action == "cancel":
+        from docscan_swift.cli_service import tasks_cancel
+
+        return Result.success_result(tasks_cancel(args.task_id), command=label)
+
+    if command == "tasks" and action == "retry":
+        from docscan_swift.cli_service import tasks_retry
+
+        return Result.success_result(tasks_retry(args.task_id), command=label)
+
+    if command == "pages" and action == "image":
+        from docscan_swift.cli_service import export_artifact
+
+        return Result.success_result(
+            export_artifact(
+                args.task_id, "page", page_index=args.page_index, output_dir=args.output_dir
+            ),
+            command=label,
+        )
+
+    if command == "download":
+        from docscan_swift.cli_service import export_artifact
+
+        return Result.success_result(
+            export_artifact(args.task_id, args.output_format, output_dir=args.output_dir),
+            command=label,
+        )
+
     return Result.failure(
-        f"{label} 尚未实现（P0 已交付 inspect / models list / system config）",
+        f"{label} 尚未实现（P0/P1 已交付 inspect / models / system / tasks / pages / download）",
         "RUNTIME_ERROR",
         command=label,
     )
@@ -204,7 +273,6 @@ def main(argv: list[str] | None = None) -> int:
                 result = Result.failure(
                     f"{type(exc).__name__}: {exc}", "RUNTIME_ERROR", command=args.command
                 )
-            result = Result.failure(f"{type(exc).__name__}: {exc}", "RUNTIME_ERROR", command=args.command)
         return emit(result, as_json)
     finally:
         if as_json:

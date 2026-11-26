@@ -6,14 +6,26 @@ P0 先落 inspect / models / system，后续阶段在此扩展。
 
 from __future__ import annotations
 
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+import uuid
 from dataclasses import asdict
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from docscan_swift.adapters import LightOnAdapter, PaddleAdapter
 from docscan_swift.config import Settings
 from docscan_swift.documents import inspect_document, sniff_media_type
-from docscan_swift.models import load_manifest
+from docscan_swift.errors import ModelNotReadyError, TaskNotFoundError, TaskStateError
+from docscan_swift.models import get_model, load_manifest
+
+TERMINAL_STATUSES = {"SUCCEEDED", "FAILED", "CANCELLED", "NOT_READY"}
+_MEDIA_EXTENSIONS = {"image/png": ".png", "image/jpeg": ".jpg", "application/pdf": ".pdf"}
 
 _SENSITIVE_PARTS = ("token", "password", "secret", "credential", "key", "url")
 
@@ -93,3 +105,307 @@ def system_config(settings: Settings | None = None) -> dict[str, Any]:
     payload = redact(asdict(settings))
     payload["_source"] = "Settings.from_env()；敏感字段已递归脱敏"
     return payload
+
+
+# ---------------------------------------------------------------- P1：任务状态机 ----
+
+
+def _tasks_root(settings: Settings) -> Path:
+    return settings.data_dir / "tasks"
+
+
+def _validate_task_id(task_id: str) -> str:
+    if not isinstance(task_id, str) or not re.fullmatch(r"[0-9a-f]{32}", task_id):
+        raise ValueError("任务 id 必须是 32 位十六进制字符串")
+    return task_id
+
+
+def _atomic_write_json(path: Path, payload: Any) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temp = path.with_name(f"{path.name}.{uuid.uuid4().hex}.tmp")
+    temp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    for _ in range(20):
+        try:
+            temp.replace(path)
+            return
+        except PermissionError:
+            # Windows 上目标文件可能被另一个进程/工作线程短暂占用。
+            time.sleep(0.05)
+    temp.replace(path)
+
+
+def load_task_view(task_id: str, settings: Settings | None = None) -> dict[str, Any]:
+    settings = settings or get_settings()
+    task_id = _validate_task_id(task_id)
+    path = _tasks_root(settings) / task_id / "task.json"
+    if not path.is_file():
+        raise TaskNotFoundError(f"未见任务 {task_id} 的元数据：{path}")
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def tasks_list(limit: int = 20, settings: Settings | None = None) -> dict[str, Any]:
+    settings = settings or get_settings()
+    root = _tasks_root(settings)
+    views: list[dict[str, Any]] = []
+    if root.is_dir():
+        for path in root.glob("*/task.json"):
+            for _attempt in range(5):
+                try:
+                    views.append(json.loads(path.read_text(encoding="utf-8")))
+                    break
+                except PermissionError:
+                    time.sleep(0.05)
+                except (OSError, json.JSONDecodeError):
+                    break
+    views.sort(key=lambda item: str(item.get("created_at", "")), reverse=True)
+    return {"tasks": views[: max(1, limit)], "total": len(views)}
+
+
+def tasks_cancel(task_id: str, settings: Settings | None = None) -> dict[str, Any]:
+    settings = settings or get_settings()
+    view = load_task_view(task_id, settings)
+    if view.get("status") in TERMINAL_STATUSES:
+        raise TaskStateError("只有活动任务可以取消。")
+    marker = _tasks_root(settings) / task_id / "cancel.flag"
+    marker.write_text("cancelled by docscan cli\n", encoding="utf-8")
+    view["cancel_requested"] = True
+    view["status"] = "CANCELLED" if view.get("status") == "QUEUED" else "CANCEL_REQUESTED"
+    view["progress"] = {**view.get("progress", {}), "phase": "cancelling"}
+    _atomic_write_json(marker.with_name("task.json"), view)
+    return view
+
+
+def tasks_retry(task_id: str, settings: Settings | None = None) -> dict[str, Any]:
+    from docscan_swift.tasks import TaskManager
+
+    settings = settings or get_settings()
+    view = load_task_view(task_id, settings)
+    if view.get("status") not in TERMINAL_STATUSES:
+        raise TaskStateError("只有失败、取消或未就绪的任务可以重试。")
+    existing = [
+        item
+        for item in tasks_list(limit=10000, settings=settings)["tasks"]
+        if item.get("retry_of") == task_id
+    ]
+    if existing:
+        raise TaskStateError("该任务已经派生过一次重试。")
+    media_type = view.get("media_type", "")
+    extension = _MEDIA_EXTENSIONS.get(media_type)
+    source = _tasks_root(settings) / task_id / f"input{extension or ''}"
+    if extension is None or not source.is_file():
+        raise TaskNotFoundError("原任务输入文件不可用，无法重试。")
+    manager = TaskManager(settings, build_adapters(settings))
+    try:
+        child = manager.create(
+            source.read_bytes(),
+            str(view.get("source_name") or "document"),
+            media_type,
+            str(view.get("model") or ""),
+            language_hint=str(view.get("language_hint") or ""),
+            render_dpi=view.get("render_dpi"),
+            segment_long_pages=bool(view.get("segment_long_pages", True)),
+            retry_of=task_id,
+            attempt=int(view.get("attempt", 1)) + 1,
+        )
+    finally:
+        manager.shutdown()
+    return child
+
+
+def export_artifact(
+    task_id: str,
+    kind: str,
+    settings: Settings | None = None,
+    *,
+    page_index: int | None = None,
+    output_dir: str = "output",
+) -> dict[str, Any]:
+    settings = settings or get_settings()
+    task_id = _validate_task_id(task_id)
+    task_dir = _tasks_root(settings) / task_id
+    if kind == "page":
+        if page_index is None or page_index < 0:
+            raise ValueError("page_index 必须是不小于 0 的整数")
+        source = task_dir / "pages" / f"page-{page_index + 1:04d}.png"
+        filename = f"{task_id}-page-{page_index + 1:04d}.png"
+    elif kind in {"markdown", "json"}:
+        source = task_dir / ("result.md" if kind == "markdown" else "result.json")
+        filename = f"{task_id}.{'md' if kind == 'markdown' else 'docscan.json'}"
+    else:
+        raise ValueError(f"未知产物类型：{kind}")
+    if not source.is_file():
+        raise TaskNotFoundError(f"产物尚未生成：{source}")
+    if not output_dir or not output_dir.strip():
+        raise ValueError("output_dir 不能为空")
+    target_dir = Path(output_dir).expanduser()
+    target_dir.mkdir(parents=True, exist_ok=True)
+    target = target_dir / filename
+    shutil.copy2(source, target)
+    return {"kind": kind, "task_id": task_id, "source": str(source), "path": str(target.resolve())}
+
+
+# ---------------------------------------------------------------- P1：提交与后台 worker ----
+
+
+def _check_model_ready(model: str, settings: Settings) -> tuple[str, Any]:
+    try:
+        get_model(model)
+    except KeyError as exc:
+        raise ValueError(
+            f"未知模型 {model!r}；可选：complex、light（默认 complex）"
+        ) from exc
+    adapters = build_adapters(settings)
+    if model not in adapters:
+        raise ValueError(f"模型 {model!r} 没有注册适配器")
+    status = adapters[model].status()
+    if status.status != "READY":
+        raise ModelNotReadyError(
+            f"模型 {model} 未就绪：{status.detail}；可用 --model complex 显式切换引擎。"
+        )
+    return model, adapters[model]
+
+
+def _validate_submit_params(params: dict[str, Any]) -> None:
+    if not str(params.get("file", "")).strip():
+        raise ValueError("输入文件不能为空")
+    dpi = params.get("dpi")
+    if dpi is not None and not 72 <= int(dpi) <= 300:
+        raise ValueError("--dpi 必须在 72 到 300 之间")
+    if len(str(params.get("language") or "")) > 64:
+        raise ValueError("--language 最多 64 个字符")
+
+
+def submit_task_sync(
+    params: dict[str, Any],
+    settings: Settings | None = None,
+    *,
+    on_created: Callable[[str], None] | None = None,
+) -> dict[str, Any]:
+    from docscan_swift.tasks import TaskManager
+
+    settings = settings or get_settings()
+    _validate_submit_params(params)
+    model = str(params.get("model") or load_manifest()["default_model"])
+    try:
+        model, _ = _check_model_ready(model, settings)
+    except ModelNotReadyError:
+        if bool(params.get("allow_fallback")) and model == "light":
+            model, _ = _check_model_ready("complex", settings)
+        else:
+            raise
+    data, media_type, path = read_document(str(params["file"]), settings)
+    manager = TaskManager(settings, build_adapters(settings))
+    try:
+        view = manager.create(
+            data,
+            path.name,
+            media_type,
+            model,
+            language_hint=str(params.get("language") or ""),
+            render_dpi=params.get("dpi"),
+            segment_long_pages=not bool(params.get("no_segment")),
+        )
+        if on_created is not None:
+            on_created(view["id"])
+        if bool(params.get("wait", True)):
+            view = manager.wait(view["id"], float(params.get("timeout") or 1800.0))
+            if view.get("status") not in TERMINAL_STATUSES:
+                view["wait_timed_out"] = True
+            if view.get("status") == "SUCCEEDED" and params.get("output_dir"):
+                artifacts = []
+                for kind in ("json", "markdown"):
+                    artifacts.append(
+                        export_artifact(
+                            view["id"],
+                            kind,
+                            settings,
+                            output_dir=str(params["output_dir"]),
+                        )
+                    )
+                view["artifacts"] = artifacts
+        if model != params.get("model"):
+            view["engine_fallback"] = {"from": params.get("model"), "to": model}
+        return view
+    finally:
+        manager.shutdown()
+
+
+def submit_task_async(params: dict[str, Any], settings: Settings | None = None) -> dict[str, Any]:
+    """派生独立 worker 进程，保证 CLI 立即返回（ThreadPoolExecutor 会在退出时 join）。"""
+    settings = settings or get_settings()
+    _validate_submit_params(params)
+    submission_id = uuid.uuid4().hex
+    root = settings.data_dir / "submissions"
+    root.mkdir(parents=True, exist_ok=True)
+    request_path = root / f"{submission_id}.json"
+    result_path = root / f"{submission_id}.result.json"
+    env_snapshot = {
+        name: os.environ[name]
+        for name in ("DOCSCAN_DATA_DIR", "DOCSCAN_MODELS_DIR", "DOCSCAN_PADDLE_DEVICE")
+        if name in os.environ
+    }
+    env_snapshot["DOCSCAN_DATA_DIR"] = str(settings.data_dir)
+    _atomic_write_json(
+        request_path,
+        {
+            "submission_id": submission_id,
+            "params": {**params, "wait": True},
+            "env": env_snapshot,
+            "cwd": os.getcwd(),
+        },
+    )
+    log_path = root / f"{submission_id}.log"
+    args = [sys.executable, str(Path(__file__).resolve()), "tasks", "_worker", str(request_path)]
+    kwargs: dict[str, Any] = {"stdin": subprocess.DEVNULL, "cwd": env_snapshot["DOCSCAN_DATA_DIR"]}
+    if os.name == "nt":
+        kwargs["creationflags"] = 0x0000_0008 | 0x0000_0200  # DETACHED | NEW_PROCESS_GROUP
+    with log_path.open("ab") as log:
+        kwargs["stdout"] = log
+        kwargs["stderr"] = subprocess.STDOUT
+        subprocess.Popen(args, **kwargs)
+    deadline = time.monotonic() + 10.0
+    while time.monotonic() < deadline:
+        if result_path.is_file():
+            payload = json.loads(result_path.read_text(encoding="utf-8"))
+            return {"submission_id": submission_id, "mode": "async", **payload}
+        time.sleep(0.1)
+    raise RuntimeError(f"后台 worker 未在 10 秒内建立任务，日志：{log_path}")
+
+
+def worker_from_request(request_path: str) -> dict[str, Any]:
+    path = require_path(request_path, "worker 请求文件")
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    for key, value in payload.get("env", {}).items():
+        os.environ[key] = value
+    cwd = payload.get("cwd")
+    if cwd and Path(cwd).is_dir():
+        os.chdir(cwd)
+    settings = get_settings()
+
+    def _report(task_id: str) -> None:
+        _atomic_write_json(
+            path.with_name(path.stem + ".result.json"),
+            {"task_id": task_id, "status": "SUBMITTED"},
+        )
+
+    view = submit_task_sync(payload["params"], settings, on_created=_report)
+    return {"task_id": view["id"], "status": view["status"]}
+
+
+def batch_resume(limit: int = 10, settings: Settings | None = None) -> dict[str, Any]:
+    settings = settings or get_settings()
+    resumed: list[dict[str, Any]] = []
+    failures: list[dict[str, str]] = []
+    children = {str(item.get("retry_of")) for item in tasks_list(10000, settings)["tasks"]}
+    for view in tasks_list(10000, settings)["tasks"]:
+        if len(resumed) >= max(1, limit):
+            break
+        task_id = str(view.get("id", ""))
+        if view.get("status") not in {"FAILED", "CANCELLED", "NOT_READY"} or task_id in children:
+            continue
+        try:
+            child = tasks_retry(task_id, settings)
+            resumed.append({"from": task_id, "task_id": child["id"], "status": child["status"]})
+        except Exception as exc:  # noqa: BLE001 - 批量操作逐项收口，不中断其它任务
+            failures.append({"task_id": task_id, "error": f"{type(exc).__name__}: {exc}"})
+    return {"resumed": resumed, "failures": failures, "count": len(resumed)}
