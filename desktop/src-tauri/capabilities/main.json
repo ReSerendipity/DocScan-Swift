@@ -9,7 +9,9 @@
     "allow-get-startup-status",
     "allow-retry-start",
     "allow-open-models-dir",
-    "allow-open-model-guide"
+    "allow-open-model-guide",
+    "allow-check-update",
+    "allow-download-and-install"
   ],
   "remote": {
     "urls": [

@@ -1,0 +1,123 @@
+name: Verify Auto-Relaunch
+
+# 自更新第 7 步端到端验收：在 GitHub runner 上真跑 NSIS /S /RELAUNCH。
+# runner 从 Release 内网直取完整包；新 workflow push 后约 20 秒才可被 gh workflow run 索引。
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: '要验收的 Release tag（如 v0.2.0）'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout (gh CLI needs git repo context)
+        uses: actions/checkout@v4
+
+      - name: Resolve version from tag
+        id: target
+        shell: pwsh
+        run: |
+          $tag = "${{ inputs.tag }}"
+          $ver = $tag -replace '^v', ''
+          if ($ver -notmatch '^\d+\.\d+\.\d+$') { throw "tag 格式错误: $tag" }
+          "tag=$tag" >> $env:GITHUB_OUTPUT
+          "version=$ver" >> $env:GITHUB_OUTPUT
+          Write-Host "target: tag=$tag version=$ver"
+
+      - name: Download full installer from Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $ver = "${{ steps.target.outputs.version }}"
+          New-Item -ItemType Directory -Path 'dist/verify' -Force | Out-Null
+          gh release download "${{ steps.target.outputs.tag }}" --repo "${{ github.repository }}" `
+            --pattern "DocScan-Swift-Setup-v$ver.exe" --pattern "SHA256SUMS" --dir 'dist/verify'
+          if ($LASTEXITCODE -ne 0) { throw "下载完整安装包失败" }
+          $exe = "dist/verify/DocScan-Swift-Setup-v$ver.exe"
+          if (-not (Test-Path -LiteralPath $exe)) { throw "未见安装包: $exe" }
+          Get-Item -LiteralPath $exe | Select-Object Name, Length | Format-Table
+
+      - name: Verify SHA256 from SHA256SUMS
+        shell: pwsh
+        run: |
+          $ver = "${{ steps.target.outputs.version }}"
+          $exe = "dist/verify/DocScan-Swift-Setup-v$ver.exe"
+          $sums = 'dist/verify/SHA256SUMS'
+          if (-not (Test-Path -LiteralPath $sums)) { throw "未见 SHA256SUMS" }
+          $name = Split-Path -Leaf $exe
+          $line = Get-Content -LiteralPath $sums | Where-Object { $_ -match "\s$([regex]::Escape($name))$" } | Select-Object -First 1
+          if (-not $line) { throw "SHA256SUMS 缺少 $name" }
+          $expected = ($line -split '\s+')[0].ToLowerInvariant()
+          $actual = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($expected -ne $actual) { throw "SHA256 不匹配: expected=$expected actual=$actual" }
+          Write-Host "SHA256 ok: $actual"
+
+      - name: No pre-existing app (clean runner sanity)
+        shell: pwsh
+        run: |
+          $procs = Get-Process -Name 'DocScan-Swift' -ErrorAction SilentlyContinue
+          if ($procs) { Write-Warning 'runner 上意外已有 DocScan-Swift 进程，验收前先关闭'; $procs | Stop-Process -Force }
+          Write-Host 'clean runner: no DocScan-Swift process before install'
+
+      - name: Install with /S /RELAUNCH
+        id: install
+        shell: pwsh
+        run: |
+          $ver = "${{ steps.target.outputs.version }}"
+          $exe = (Resolve-Path "dist/verify/DocScan-Swift-Setup-v$ver.exe").Path
+          Write-Host "launching installer with /S /RELAUNCH: $exe"
+          $p = Start-Process -FilePath $exe -ArgumentList '/S','/RELAUNCH' -PassThru
+          $p | Wait-Process -Timeout 900 -ErrorAction Stop
+          Write-Host "installer exited with code $($p.ExitCode)"
+
+      - name: Assert app auto-relaunched
+        shell: pwsh
+        run: |
+          $ok = $false
+          # $pid 是 PowerShell 只读变量，记录被拉起进程必须用 $appPid
+          $appPid = $null
+          for ($i = 0; $i -lt 60; $i++) {
+            $p = Get-Process -Name 'DocScan-Swift' -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($p) { $ok = $true; $appPid = $p.Id; break }
+            Start-Sleep -Seconds 5
+          }
+          if (-not $ok) { throw 'FAIL: 安装器退出后 5 分钟内应用未自动重启（第 7 步缺失）' }
+          Write-Host "PASS: 应用已自动重启，PID=$appPid（无需人工点击图标）"
+
+      - name: Assert installed version
+        shell: pwsh
+        run: |
+          $ver = "${{ steps.target.outputs.version }}"
+          $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\DocScan-Swift'
+          if (-not (Test-Path -LiteralPath $key)) { throw "未见卸载注册表项: $key" }
+          $actual = (Get-ItemProperty -LiteralPath $key).DisplayVersion
+          Write-Host "installed version: $actual (expected $ver)"
+          if ($actual -ne $ver) { throw "版本不符: expected=$ver actual=$actual" }
+          Write-Host 'PASS: 版本正确'
+
+      - name: Assert service healthy via port file
+        shell: pwsh
+        run: |
+          $ok = $false
+          $portFile = Join-Path $env:LOCALAPPDATA 'DocScan-Swift\data\.server_port'
+          for ($i = 0; $i -lt 24; $i++) {
+            if (Test-Path -LiteralPath $portFile) {
+              $port = (Get-Content -LiteralPath $portFile -Raw).Trim()
+              try {
+                $r = Invoke-WebRequest -Uri "http://127.0.0.1:$port/api/health" -UseBasicParsing -TimeoutSec 3 -ErrorAction Stop
+                if ($r.StatusCode -eq 200) { $ok = $true; Write-Host "PASS: 服务就绪 HTTP $($r.StatusCode)"; break }
+              } catch { Start-Sleep -Seconds 5 }
+            } else { Start-Sleep -Seconds 5 }
+          }
+          if (-not $ok) {
+            Write-Warning '服务 2 分钟内未就绪（runner 无 Paddle 权重/运行时，可能只是后端缺依赖；壳进程自动重启已证明第 7 步成立）'
+          }

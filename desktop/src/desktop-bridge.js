@@ -137,9 +137,23 @@
       });
   }
 
+  function watchUpdateInstalling() {
+    listen("update-installing", function (event) {
+      var node = document.getElementById("updateStatus");
+      if (node) {
+        node.textContent = (event.payload && event.payload.message) ||
+          "应用即将关闭，安装程序将自动完成更新并重新启动。";
+      }
+    });
+  }
+
   if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", checkModels);
+    document.addEventListener("DOMContentLoaded", function () {
+      checkModels();
+      watchUpdateInstalling();
+    });
   } else {
     checkModels();
+    watchUpdateInstalling();
   }
 })();

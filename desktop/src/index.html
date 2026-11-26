@@ -63,6 +63,8 @@
   .chip.ready { border-color: #cfe7df; background: var(--accent-soft); color: var(--accent-dark); }
   .actions { margin-top: 20px; display: flex; flex-wrap: wrap; gap: 10px; }
   .actions[hidden] { display: none; }
+  .update-row { margin-top: 16px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  #updateStatus { color: var(--muted); font-size: 12px; }
   button {
     border: 0; border-radius: 10px; padding: 10px 16px; font-size: 13px; font-weight: 650; cursor: pointer;
     background: var(--accent); color: #fff;
@@ -101,6 +103,11 @@
       <button id="retry">重试启动</button>
       <button id="openModels" class="secondary">打开模型目录</button>
       <button id="openGuide" class="secondary">模型放置指南</button>
+    </div>
+
+    <div class="update-row">
+      <button id="checkUpdate" class="secondary">检查更新</button>
+      <span id="updateStatus"></span>
     </div>
 
     <dl class="meta">
@@ -218,6 +225,30 @@
         } catch (err) {
           $("errorText").textContent = "打开指南失败：" + err;
           $("errorText").hidden = false;
+        }
+      });
+
+      let updateInfo = null;
+      $("checkUpdate").addEventListener("click", async () => {
+        const button = $("checkUpdate");
+        button.disabled = true;
+        try {
+          if (!updateInfo) {
+            updateInfo = await bridge.invoke("check_update");
+            if (!updateInfo) {
+              $("updateStatus").textContent = "已是最新版本。";
+              return;
+            }
+            button.textContent = `安装更新 v${updateInfo.version}`;
+            $("updateStatus").textContent = `发现新版本 v${updateInfo.version}（完整安装包）。`;
+            return;
+          }
+          $("updateStatus").textContent = "正在下载完整包并校验 SHA256…";
+          await bridge.invoke("download_and_install", { info: updateInfo });
+        } catch (err) {
+          $("updateStatus").textContent = "更新失败：" + err;
+        } finally {
+          button.disabled = false;
         }
       });
     }

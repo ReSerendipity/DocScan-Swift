@@ -67,7 +67,7 @@ Function AddToUserPath
   Push $2
   Push $3
   ReadRegStr $1 HKCU "Environment" "Path"
-  ${StrStrAdv} $2 "$1" "$INSTDIR" ">" ">" 1 1 0
+  ${StrStrAdv} $2 "$1" "$INSTDIR" ">" ">" 1 0 0
   ${If} $2 == ""
     ${If} $1 == ""
       StrCpy $1 "$INSTDIR"
@@ -98,7 +98,7 @@ Function un.RemoveFromUserPath
   Push $2
   Push $3
   ReadRegStr $1 HKCU "Environment" "Path"
-  ${UnStrStrAdv} $2 "$1" "$INSTDIR" ">" ">" 1 1 0
+  ${UnStrStrAdv} $2 "$1" "$INSTDIR" ">" ">" 1 0 0
   ${IfNot} $2 == ""
     ${UnStrRep} $1 "$1" ";$INSTDIR" ""
     ${UnStrRep} $1 "$1" "$INSTDIR;" ""
@@ -231,6 +231,14 @@ Section "${APP_DISPLAY_NAME}" SEC_APP
   WriteRegDWORD HKCU "${UNINST_KEY}" "EstimatedSize" "${APP_SIZE_KB}"
 
   WriteUninstaller "$INSTDIR\uninstall.exe"
+
+  ; ---------- 自更新七步的第 7 步：装完自动重启 ----------
+  ; 更新器下载单一完整包后以 `/S /RELAUNCH` 启动本安装器；普通安装不带标志，不受影响。
+  ${StrStrAdv} $0 "$CMDLINE" "/RELAUNCH" ">" ">" 1 0 0
+  ${If} $0 != ""
+    DetailPrint "更新安装完成，正在重新启动 ${APP_NAME}…"
+    Exec '"$INSTDIR\${APP_EXE}"'
+  ${EndIf}
 SectionEnd
 
 ; ---------- 版本信息 ----------

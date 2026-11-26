@@ -5,6 +5,7 @@ mod health_check;
 mod paths;
 mod port_manager;
 mod python_process;
+mod updater;
 mod window;
 
 use std::path::{Path, PathBuf};
@@ -519,6 +520,8 @@ fn main() {
             retry_start,
             open_models_dir,
             open_model_guide,
+            updater::check_update,
+            updater::download_and_install,
         ])
         .setup(setup)
         .build(tauri::generate_context!())
