@@ -392,6 +392,47 @@ def worker_from_request(request_path: str) -> dict[str, Any]:
     return {"task_id": view["id"], "status": view["status"]}
 
 
+def models_show(model_id: str, settings: Settings | None = None) -> dict[str, Any]:
+    settings = settings or get_settings()
+    info = get_model(model_id)  # KeyError -> main 收口为 USAGE_ERROR
+    adapters = build_adapters(settings)
+    adapter = adapters.get(model_id)
+    status = adapter.status() if adapter is not None else None
+    return {
+        **info,
+        "readiness_status": status.status if status else "UNKNOWN",
+        "readiness_detail": status.detail if status else "No adapter registered.",
+    }
+
+
+def engines_list(settings: Settings | None = None) -> dict[str, Any]:
+    settings = settings or get_settings()
+    manifest = load_manifest()
+    adapters = build_adapters(settings)
+    engines = []
+    for model in manifest["models"]:
+        adapter = adapters.get(model["id"])
+        status = adapter.status() if adapter is not None else None
+        engines.append(
+            {
+                "id": model["id"],
+                "adapter": model.get("adapter"),
+                "provider": model.get("provider"),
+                "model_id": model.get("model_id"),
+                "kind": "external-loopback-vllm" if model["id"] == "light" else "local-paddle",
+                "readiness_status": status.status if status else "UNKNOWN",
+                "readiness_detail": status.detail if status else "No adapter registered.",
+                "environment_keys": sorted(model.get("environment", {}).keys()),
+                "boundary": (
+                    "应用不启动、不下载外部 vLLM；只连接字面回环地址。"
+                    if model["id"] == "light"
+                    else "权重不入包；由 DOCSCAN_MODELS_DIR 指向用户本地目录。"
+                ),
+            }
+        )
+    return {"count": len(engines), "engines": engines}
+
+
 def batch_resume(limit: int = 10, settings: Settings | None = None) -> dict[str, Any]:
     settings = settings or get_settings()
     resumed: list[dict[str, Any]] = []

@@ -16,6 +16,7 @@ S3 起可选复用常驻服务。该模块在安装包里以脚本方式运行�
 from __future__ import annotations
 
 import argparse
+import logging
 import os
 import sys
 from pathlib import Path
@@ -229,6 +230,21 @@ def _dispatch(args: argparse.Namespace, global_args: dict[str, Any], as_json: bo
             command=label,
         )
 
+    if command == "models" and action == "show":
+        from docscan_swift.cli_service import models_show
+
+        return Result.success_result(models_show(args.model_id), command=label)
+
+    if command == "engines" and action == "list":
+        from docscan_swift.cli_service import engines_list
+
+        return Result.success_result(engines_list(), command=label)
+
+    if command == "batch" and action == "resume":
+        from docscan_swift.cli_service import batch_resume
+
+        return Result.success_result(batch_resume(args.limit), command=label)
+
     return Result.failure(
         f"{label} 尚未实现（P0/P1 已交付 inspect / models / system / tasks / pages / download）",
         "RUNTIME_ERROR",
@@ -245,6 +261,12 @@ def main(argv: list[str] | None = None) -> int:
     as_json = bool(global_args.get("--json"))
     if as_json:
         begin_json_mode()
+    logger = logging.getLogger()
+    logger.setLevel(logging.DEBUG if global_args.get("--verbose") else logging.WARNING)
+    if not any(isinstance(handler, logging.StreamHandler) for handler in logger.handlers):
+        handler = logging.StreamHandler(sys.stderr)
+        handler.setFormatter(logging.Formatter("[%(levelname)s] %(message)s"))
+        logger.addHandler(handler)
     try:
         parser = build_parser()
         try:
@@ -259,6 +281,10 @@ def main(argv: list[str] | None = None) -> int:
             result = Result.failure(str(exc), "USAGE_ERROR", command=args.command)
         except FileNotFoundError as exc:
             result = Result.failure(str(exc), "USAGE_ERROR", command=args.command)
+        except KeyError as exc:
+            result = Result.failure(
+                f"未知对象 {exc}；请用 --help 查看可选值", "USAGE_ERROR", command=args.command
+            )
         except Exception as exc:  # noqa: BLE001 - CLI 顶层统一收口，DocScanError 单独映射
             from docscan_swift.errors import DocScanError
 
