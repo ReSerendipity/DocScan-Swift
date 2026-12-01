@@ -132,6 +132,15 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_batch = sub.add_parser("batch", help="批量运维")
     batch_sub = p_batch.add_subparsers(dest="action", required=True)
+    p_run = batch_sub.add_parser("run", help="批量处理文件或目录，并按清单断点续跑")
+    p_run.add_argument("inputs", nargs="+", help="PNG / JPEG / PDF 文件或目录（目录只扫一层）")
+    p_run.add_argument("--manifest", required=True, help="持久批量清单 JSON 路径")
+    p_run.add_argument("--model", default=None, help="模型 id：complex / light（默认清单 default_model）")
+    p_run.add_argument("--language", default="", help="语言提示（≤64 字符）")
+    p_run.add_argument("--dpi", type=int, default=None, help="PDF 渲染 DPI（72-300）")
+    p_run.add_argument("--no-segment", action="store_true", help="关闭长页纵向分段")
+    p_run.add_argument("--timeout", type=float, default=1800.0, help="每个文档的最长等待秒数")
+    p_run.add_argument("-o", "--output-dir", default="output", help="产物落盘目录（默认 output/）")
     p_resume = batch_sub.add_parser("resume", help="重试可恢复的失败任务")
     p_resume.add_argument("--limit", type=int, default=10)
 
@@ -342,6 +351,34 @@ def _dispatch(args: argparse.Namespace, global_args: dict[str, Any], as_json: bo
         from docscan_swift.cli_service import engines_list
 
         return Result.success_result(engines_list(), command=label)
+
+    if command == "batch" and action == "run":
+        from docscan_swift.batch import run_batch
+        from docscan_swift.models import load_manifest
+
+        if args.dpi is not None and not 72 <= args.dpi <= 300:
+            raise ValueError("--dpi 必须在 72 到 300 之间")
+        if len(args.language.strip()) > 64:
+            raise ValueError("--language 最多 64 个字符")
+        summary = run_batch(
+            args.inputs,
+            manifest_path=args.manifest,
+            output_dir=args.output_dir,
+            model=args.model or load_manifest()["default_model"],
+            language_hint=args.language,
+            render_dpi=args.dpi,
+            segment_long_pages=not args.no_segment,
+            timeout=args.timeout,
+        )
+        if summary["status"] == "SUCCEEDED":
+            return Result.success_result(summary, command=label)
+        code = "MODEL_NOT_READY" if summary["status"] == "NOT_READY" else "BATCH_FAILED"
+        return Result.failure(
+            f"批量处理未全部完成：{summary['status']}",
+            code,
+            command=label,
+            details=summary,
+        )
 
     if command == "batch" and action == "resume":
         from docscan_swift.cli_service import batch_resume, remote_batch_resume

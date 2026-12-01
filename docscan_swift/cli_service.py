@@ -186,7 +186,7 @@ def tasks_retry(task_id: str, settings: Settings | None = None) -> dict[str, Any
 
     settings = settings or get_settings()
     view = load_task_view(task_id, settings)
-    if view.get("status") not in TERMINAL_STATUSES:
+    if view.get("status") not in {"FAILED", "CANCELLED", "NOT_READY"}:
         raise TaskStateError("只有失败、取消或未就绪的任务可以重试。")
     existing = [
         item

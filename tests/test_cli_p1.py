@@ -45,6 +45,24 @@ def test_submit_wait_exports_artifacts(
     assert json.loads((output / f"{payload['data']['id']}.docscan.json").read_text(encoding="utf-8"))
 
 
+def test_successful_task_cannot_be_retried(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    monkeypatch.setenv("DOCSCAN_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setattr(cli_service, "build_adapters", lambda settings: _fake_adapters(
+        OCRResult(markdown="done")
+    ))
+    source = tmp_path / "page.png"
+    make_png(source)
+    assert main(["tasks", "submit", str(source), "--model", "complex", "--json"]) == 0
+    task_id = json.loads(capsys.readouterr().out)["data"]["id"]
+
+    assert main(["tasks", "retry", task_id, "--json"]) == EXIT_USAGE_ERROR
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["error"]["code"] == "INVALID_TASK_STATE"
+    assert len(cli_service.tasks_list(settings=cli_service.get_settings())["tasks"]) == 1
+
+
 def test_tasks_list_get_cancel_retry_are_cross_process(
     tmp_path: Path, monkeypatch, capsys
 ) -> None:

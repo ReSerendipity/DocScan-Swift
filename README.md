@@ -8,16 +8,16 @@
 
 - 状态：`MODEL_TESTED`（范围：单张原创中文 A4 文档，PP-DocLayoutV2 版面检测 + PaddleOCR-VL-1.6 VLM，Windows 原生 GPU）
 - 已完成：源码、输入校验、PDF 本地渲染、长页分段、任务状态、取消 / 重试 / 超时边界、Markdown / JSON 输出。
-- 多页 PDF 契约已覆盖（合成双页 fixture + fake OCR）：页数、逐页渲染、Markdown 分页注释、JSON 页字段；真实模型多页识别留待 R5-B。
+- 多页 PDF 契约已覆盖（合成双页 fixture + fake OCR）；真实模型双页 PDF 已完成冒烟，更大样本与复杂扫描质量仍待扩展。
 - 轻档 LightOnOCR 回环假服务契约已覆盖（成功 / 空结果 / HTTP 异常 / 重定向 / 重试）；vLLM 未启动时仍为 `NOT_READY`，真实轻档链路未验收。
-- 自动化测试：`105 passed`（含 CLI / 更新契约 / 真实服务复用测试）；`compileall` 与 `pip check` 通过。
+- 自动化测试：`124 passed`（含批量续跑、回环代理绕过、Host 门禁、CLI / 更新契约 / 真实服务复用测试）；`compileall`、ruff、CLI mypy 与 `pip check` 为**本地验证通过**（未纳入 CI workflow）。
 - 真实 OCR 已扩展至双页 PDF：`EXIT=0`、75.5 s、峰值显存 9,801 MiB、两页均 SUCCEEDED、12/12 表格单元格、无 `unparsed`；详见 [docs/CLI_SMOKE.md](docs/CLI_SMOKE.md)。
 - 开发模式 HTTP 冒烟：`PASS`，真实 Uvicorn + PNG 上传 + `NOT_READY` + 页面预览，无模型推理。
 - 真实浏览器冒烟：PNG 真实模型链路 `PASS`（R4）；R5-A 准备阶段已覆盖 PNG / PDF 文件选择、页数预览、`NOT_READY` 按钮禁用与无任务创建。
 - 真实 OCR（2026-11-25，RTX 5070 Ti Laptop 12GB）：官方权重经 ModelScope 下载并校验 SHA256；页面 1654×2339 / 200 DPI；模型加载 11.7 s；版面 + VLM 推理 20.9 s；峰值显存 8,786 MiB；VLM BF16、版面 FP32。
 - 输出：11 个版面块、1 个 5×4 表格；Markdown 含中文标题、英文行与全部表格单元格，无 `unparsed`。
 - 项目 API：真实服务 `READY`，上传同一页面后任务 `SUCCEEDED`（37.8 s），Markdown / JSON 均可下载且内容校验通过。
-- 未覆盖：真实模型多页 PDF、倾斜或低质扫描、手写体、古籍、公式、复杂合并单元格、8 GB 显卡与其他 GPU 型号。
+- 未覆盖：更大规模真实模型多页 PDF、倾斜或低质扫描、手写体、古籍、公式、复杂合并单元格、8 GB 显卡与其他 GPU 型号。
 - 无权重时仍显示 `NOT_READY`，保留页面预览，不生成伪造识别文本。
 
 ## 功能
@@ -27,6 +27,7 @@
 - PDF 使用 `pypdfium2` 本地逐页渲染；记录请求 DPI、实际 DPI、页尺寸与空白页。
 - 轻档 LightOnOCR-3-0.8B / 复杂版面 PaddleOCR-VL-1.6 按需适配，不预加载推理依赖。
 - 原图与文本对照、页面列表、进度、取消、失败重试、复制与下载。
+- 批量导入文件或目录，按持久清单跳过已完成文档并续跑失败文档；恢复粒度为文档级。
 - 长页纵向重叠分段；JSON 保留分段边界与页码，Markdown 保留分页注释。
 - 表格解析 HTML / Markdown 单元格，保留 `rowspan` / `colspan` 与展开网格；无法解析时明确标记 `unparsed`，不拍平冒充结构。
 - LightOnOCR grounding 标签与边界框；PaddleOCR 官方 `parsing_res_list` 块顺序与边界框。
@@ -34,7 +35,7 @@
 
 ## 安装与启动
 
-需要 Python 3.11–3.13。首版开发验证使用 Python 3.12。
+已验证 Python 3.12（CI 固定 3.12）；兼容 3.11–3.13，未逐一验证。
 
 ```bash
 python -m venv .venv
@@ -69,6 +70,7 @@ docscan download <task_id> markdown -o output --json
 docscan models list --json
 docscan model status --json
 docscan engines list --json
+docscan batch run scans/ --manifest output/batch.json --model complex -o output/batch-results --json
 docscan batch resume --limit 10 --json
 docscan serve --port 8765
 docscan system health --json
@@ -81,6 +83,7 @@ docscan system gpu --json
 - `inspect` / `tasks` / `pages` / `download` / `batch` 会优先复用常驻服务（显式 URL > `DOCSCAN_CLI_SERVER` > `data/.server_port`）；`--no-remote` 强制直调，远端异常一律回落同引擎直调。
 - 模型 id 严格校验；`light` 未就绪默认不跨引擎回落，显式 `--allow-fallback` 才切到 `complex` 并在结果里标记 `engine_fallback`。
 - 方案与取舍见 [docs/ADR-CLI.md](docs/ADR-CLI.md)；复用 KPI 与真实 OCR 冒烟见 [docs/CLI_SMOKE.md](docs/CLI_SMOKE.md)。
+- 批量清单、状态机与字段定义见 [docs/IO_CONTRACT.md](docs/IO_CONTRACT.md)；真实与合成版面质量对照见 [docs/LAYOUT_QUALITY.md](docs/LAYOUT_QUALITY.md)。
 
 ## 桌面更新
 
@@ -164,9 +167,9 @@ export DOCSCAN_LIGHTON_MODEL="lightonai/LightOnOCR-3-0.8B"
 `scripts/browser_real.py` 支持 PNG / JPEG / PDF 输入；PNG 路径保持原有断言。`--prepare-only` 在 NOT_READY 开发模式下验证文件选择、页数预览（PDF 必带 `--expected-pages`）、开始按钮禁用与不创建任务，不触发识别。真实阶段对 PDF 额外断言任务页数与 Markdown 分页注释。
 
 ```powershell
-C:/Users/Doro/APP/repository/VOSR2-Flash/.venv/Scripts/python.exe scripts/browser_real.py `
+.venv-real\Scripts\python.exe scripts/browser_real.py `
   --prepare-only --base-url http://127.0.0.1:8874 `
-  --input results/r5a-two-page.pdf --expected-pages 2
+  --input <自备双页 PDF 路径> --expected-pages 2
 ```
 
 真实推理与 API 验收（需要 `.venv-real` 与本地权重）：
@@ -199,12 +202,13 @@ JSON 顶层包含：
 
 - 取消和超时只能在页面 / 分段边界生效；已经进入同步模型调用后不能安全强杀，UI 会显示 `CANCEL_REQUESTED`，调用返回后再落取消状态。
 - 每个任务最多派生一笔重试；需要再次重试时，应对最新失败尝试发起，避免并发创建重复任务。前端在活动任务期间禁用「开始识别」。
-- 多页 PDF 目前只有 fake OCR 契约与准备阶段页数预览；真实模型多页识别、分页质量与下载内容验收留待 R5-B。
+- 批量续跑按“输入 SHA-256 + 引擎/参数”跳过已完成文档，不做页级检查点；不要并发运行同一个批量清单。详见 [docs/IO_CONTRACT.md](docs/IO_CONTRACT.md)。
+- 多页 PDF 已有 fake OCR 契约与真实双页冒烟；更大样本的分页质量、复杂表格与下载内容验收仍待扩展。
 - 页数预览只返回前 8 页的页面尺寸，页数为完整计数；超过 `DOCSCAN_MAX_PAGES` 时前端提示并禁用开始。
 - 长页重叠分段可能在边界重复文本或拆开表格行；分段信息会写入 JSON 和警告。单页 PNG 高于 `DOCSCAN_SEGMENT_HEIGHT`（默认 2200）时同样会触发分段，可用 API 的 `segment=false` 关闭。
 - 空白版面块会在 Markdown 中留下额外空行；本机样本出现 1 处。相邻小字号行（英文副标题与版本信息）可能被合并为一个文本块。
 - 中文、古籍、手写体、模糊公式、复杂合并单元格需要更多真实样本验收，不能用基准分数代替。
-- 任务元数据保存在内存中；重启后旧任务不出现在当前列表，磁盘文件仍保留在 `data/`。
+- API 当前进程的任务列表来自内存；CLI 可跨进程读取磁盘元数据。服务重启后 API 列表不自动恢复，磁盘文件仍保留在 `data/`。
 - 首版不执行方向分类、文档矫正、云 OCR 或自动模型下载。
 
 ## 目录
@@ -214,6 +218,16 @@ docscan_swift/
   adapters/       LightOnOCR 与 PaddleOCR 按需适配
   web/            无构建步骤的本地工作台
   api.py          回环 API 与静态页面
+  cli.py          命令行入口（models/model/engines/batch/serve…）
+  cli_service.py  常驻服务复用与回落
+  cli_remote.py   CLI → 常驻服务 HTTP 客户端
+  cli_output.py   输出与退出码契约
+  config.py       环境变量与路径解析
+  models.py       模型清单加载
+  errors.py       错误类型
+  portfile.py     端口文件读写
+  __main__.py     `python -m docscan_swift` 入口
+  batch.py        文档级批量编排、持久清单与断点续跑
   documents.py    输入校验、PDF 渲染、长页分段
   outputs.py      Markdown / JSON、表格与坐标归一化
   tasks.py        串行任务、进度、取消、重试与超时

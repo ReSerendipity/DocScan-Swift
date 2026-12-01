@@ -49,7 +49,7 @@ class LightOnAdapter(OCRAdapter):
         except AdapterError as exc:
             self.base_url = ""
             self._config_error = exc
-        self.opener = urllib.request.build_opener(_NoRedirect())
+        self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
 
     def _request_json(self, suffix: str, payload: dict[str, Any] | None, timeout: float) -> dict[str, Any]:
         data = None if payload is None else json.dumps(payload).encode("utf-8")
@@ -63,10 +63,9 @@ class LightOnAdapter(OCRAdapter):
             with self.opener.open(request, timeout=timeout) as response:
                 body = response.read(8 * 1024 * 1024)
         except urllib.error.HTTPError as exc:
-            snippet = exc.read(2048).decode("utf-8", errors="replace")
             raise AdapterError(
                 f"The local LightOnOCR service returned HTTP {exc.code}.",
-                details={"http_status": exc.code, "response_excerpt": snippet},
+                details={"http_status": exc.code},
             ) from exc
         except (urllib.error.URLError, TimeoutError, OSError) as exc:
             raise AdapterError("The local LightOnOCR service is unavailable.") from exc

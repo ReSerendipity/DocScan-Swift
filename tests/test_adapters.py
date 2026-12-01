@@ -89,6 +89,7 @@ def test_lighton_success_empty_and_http_error(tmp_path: Path, lighton_server):
     with pytest.raises(AdapterError) as captured:
         adapter.recognize(image, {})
     assert captured.value.details["http_status"] == 500
+    assert "response_excerpt" not in captured.value.details
 
 
 def test_lighton_redirect_is_rejected(tmp_path: Path, lighton_server):
@@ -153,6 +154,14 @@ def test_lighton_service_without_configured_model_is_not_ready(tmp_path: Path, l
     status = LightOnAdapter(settings).status()
     assert status.status == "NOT_READY"
     assert "test-model" in status.detail
+
+
+def test_lighton_ignores_environment_proxy(tmp_path: Path, lighton_server, monkeypatch):
+    base_url, _state = lighton_server
+    monkeypatch.setenv("HTTP_PROXY", "http://127.0.0.1:1")
+    monkeypatch.setenv("NO_PROXY", "")
+    settings = replace(make_settings(tmp_path), lighton_base_url=base_url, lighton_model="test-model")
+    assert LightOnAdapter(settings).status().status == "READY"
 
 
 def test_lighton_endpoint_must_be_literal_loopback():

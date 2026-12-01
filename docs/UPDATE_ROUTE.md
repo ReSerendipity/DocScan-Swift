@@ -20,11 +20,11 @@
 - L1 静态契约：`tests/test_update_contract.py` 钉住 Rust 参数、NSIS 检测、前端监听、资产模板/分卷前缀/原子改名与“无增量回退”。
 - L1.5 Rust 单测：fake Release JSON 与临时文件，不访问网络——完整集接受且顺序为 Setup → 001..NNN → SHA256SUMS；缺 Setup、缺 `.001`、卷号断号、缺清单、哈希不符、清单缺项/多列均拒绝；安装入口对篡改列表同样拒绝缺卷、未知文件、http/file 地址与重复 Setup/清单；安装器参数恒为 `/S /RELAUNCH`。
 - L2 最小 NSIS 探针：独立临时目录编译 `/S /RELAUNCH` 探针，断言标记文件生成；不触碰用户安装实例。
-- L3 CI：`verify-relaunch.yml` 在干净 runner 上从 Release 取 Setup + 全部分卷 + `SHA256SUMS`，断言分卷 001..NNN 连续、逐文件 SHA256 全部匹配，再 `/S /RELAUNCH` 实装，最后断言进程自动出现、注册表版本正确、端口文件健康端点就绪。
+- L3 CI：`verify-relaunch.yml` 在干净 runner 上从 Release 取 Setup + 全部分卷 + `SHA256SUMS`，断言分卷 001..NNN 连续、逐文件 SHA256 全部匹配，再 `/S /RELAUNCH` 实装，最后断言进程自动出现、注册表版本正确，并检查端口文件健康端点（失败降级为告警）。
 
 ## 4. 边界与假设
 
-- 当前仓库**没有 git remote**；更新器 API 常量按产品归属写为 `ReSerendipity/DocScan-Swift`。正式发版前需确认仓库所有者；若改名必须同步该常量（参见 Agent-Knowledge 的仓库改名坑）。
+- 更新器 API 常量按产品归属写为 `ReSerendipity/DocScan-Swift`，与当前 remote `origin`（`https://github.com/ReSerendipity/DocScan-Swift.git`）一致；若改名必须同步该常量（参见 Agent-Knowledge 的仓库改名坑）。
 - Release 资产默认不动；历史资产不删除，除非用户明确授权。
 - 新用户是“全新安装”；老用户重复运行安装包才是“覆盖安装”，覆盖安装保留 `%LOCALAPPDATA%\DocScan-Swift` 用户数据。
 - 本轮只 commit 不 push；不创建 Release、不抬版本位。

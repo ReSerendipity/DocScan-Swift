@@ -9,6 +9,7 @@ from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from docscan_swift import __version__
 from docscan_swift.adapters import LightOnAdapter, PaddleAdapter
@@ -35,6 +36,7 @@ def create_app(settings: Settings | None = None, manager: TaskManager | None = N
         manager.shutdown()
 
     app = FastAPI(title="DocScan-Swift", version=__version__, lifespan=lifespan)
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "::1"])
     app.state.settings = settings
     app.state.task_manager = manager
 

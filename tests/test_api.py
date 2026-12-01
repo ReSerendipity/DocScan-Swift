@@ -18,7 +18,7 @@ def make_client(tmp_path: Path, adapter: FakeAdapter):
     settings = make_settings(tmp_path)
     manager = TaskManager(settings, {"light": adapter, "complex": adapter})
     app = create_app(settings, manager)
-    client = TestClient(app)
+    client = TestClient(app, base_url="http://127.0.0.1")
     return client, manager
 
 
@@ -217,6 +217,16 @@ def test_cross_origin_write_and_unknown_model_are_rejected(tmp_path: Path):
         response = client.post("/api/tasks", files={"file": ("sample.png", data, "image/png")}, data={"model": "unknown"})
         assert response.status_code == 400
         assert response.json()["error"]["code"] == "INVALID_REQUEST"
+    finally:
+        manager.shutdown()
+
+
+def test_untrusted_host_is_rejected(tmp_path: Path):
+    client, manager = make_client(tmp_path, FakeAdapter())
+    try:
+        response = client.get("/api/tasks", headers={"Host": "attacker.invalid"})
+        assert response.status_code == 400
+        assert client.get("/api/tasks", headers={"Host": "127.0.0.1:8765"}).status_code == 200
     finally:
         manager.shutdown()
 

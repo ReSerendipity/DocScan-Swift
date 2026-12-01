@@ -28,4 +28,4 @@ DocScan-Swift 安装包**不携带权重**。安装后应用可正常启动，�
 
 ## 开发态
 
-仓库内开发时默认读取 `<repo>\models\PaddleOCR-VL-1.6` 与 `<repo>\models\PP-DocLayoutV2`；`models/` 已被 `.gitignore` 忽略，不入库。
+桌面壳开发态（`scripts/desktop_launch.py`）默认读取 `<repo>\models\PaddleOCR-VL-1.6` 与 `<repo>\models\PP-DocLayoutV2`；`python -m docscan_swift` 直跑需显式设置 `DOCSCAN_PADDLE_VLM_DIR` / `DOCSCAN_PADDLE_LAYOUT_DIR`。`models/` 已被 `.gitignore` 忽略，不入库。

@@ -26,7 +26,7 @@ def main() -> None:
         app = create_app(settings)
         from fastapi.testclient import TestClient
 
-        with TestClient(app) as client:
+        with TestClient(app, base_url="http://127.0.0.1") as client:
             print(json.dumps(client.get("/api/models").json(), ensure_ascii=False, indent=2))
         return
     print(f"DocScan-Swift: http://127.0.0.1:{settings.port}", flush=True)
