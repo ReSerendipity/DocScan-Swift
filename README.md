@@ -10,7 +10,7 @@
 - 已完成：源码、输入校验、PDF 本地渲染、长页分段、任务状态、取消 / 重试 / 超时边界、Markdown / JSON 输出。
 - 多页 PDF 契约已覆盖（合成双页 fixture + fake OCR）；真实模型双页 PDF 已完成冒烟，更大样本与复杂扫描质量仍待扩展。
 - 轻档 LightOnOCR 回环假服务契约已覆盖（成功 / 空结果 / HTTP 异常 / 重定向 / 重试）；vLLM 未启动时仍为 `NOT_READY`，真实轻档链路未验收。
-- 自动化测试：`124 passed`（含批量续跑、回环代理绕过、Host 门禁、CLI / 更新契约 / 真实服务复用测试）；`compileall`、ruff、CLI mypy 与 `pip check` 为**本地验证通过**（未纳入 CI workflow）。
+- 自动化测试：CI 固定 Python 3.12，运行 ruff、CLI mypy 与 pytest；`compileall` 与 `pip check` 为本地补充验证。
 - 真实 OCR 已扩展至双页 PDF：`EXIT=0`、75.5 s、峰值显存 9,801 MiB、两页均 SUCCEEDED、12/12 表格单元格、无 `unparsed`；详见 [docs/CLI_SMOKE.md](docs/CLI_SMOKE.md)。
 - 开发模式 HTTP 冒烟：`PASS`，真实 Uvicorn + PNG 上传 + `NOT_READY` + 页面预览，无模型推理。
 - 真实浏览器冒烟：PNG 真实模型链路 `PASS`（R4）；R5-A 准备阶段已覆盖 PNG / PDF 文件选择、页数预览、`NOT_READY` 按钮禁用与无任务创建。
@@ -119,8 +119,8 @@ python -m venv .venv-real
 权重与启动：
 
 ```powershell
-$env:DOCSCAN_PADDLE_LAYOUT_DIR = "C:\Users\Doro\APP\repository\DocScan-Swift\models\PP-DocLayoutV2"
-$env:DOCSCAN_PADDLE_VLM_DIR = "C:\Users\Doro\APP\repository\DocScan-Swift\models\PaddleOCR-VL-1.6"
+$env:DOCSCAN_PADDLE_LAYOUT_DIR = "<仓库根>\models\PP-DocLayoutV2"
+$env:DOCSCAN_PADDLE_VLM_DIR = "<仓库根>\models\PaddleOCR-VL-1.6"
 $env:DOCSCAN_PADDLE_DEVICE = "gpu"
 .venv-real\Scripts\python -m docscan_swift
 ```
@@ -241,4 +241,14 @@ docs/MODELS.md              模型、许可与实测显存证据
 
 ## 许可
 
-本项目外壳代码为 Apache-2.0，见 [LICENSE](LICENSE)。上游代码和模型权重保留各自许可；权重不入库、不随安装包分发。归属与边界见 [NOTICE](NOTICE)、[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) 和 [docs/MODELS.md](docs/MODELS.md)。
+本项目外壳代码为 Apache-2.0，见 [LICENSE](LICENSE)。上游代码和模型权重保留各自许可；权重不入库、不随安装包分发。归属与边界见 [NOTICE](NOTICE)、[THIRD_PARTY_NOTICES.md](docs/THIRD_PARTY_NOTICES.md) 和 [docs/MODELS.md](docs/MODELS.md)。
+
+## 架构
+
+组件依赖、数据流、外部运行时与变更影响面见 [ARCHITECTURE.md](ARCHITECTURE.md)。
+
+## 发布与更新（FAM-07/08/09）
+
+- FAM-07：Release 强制 `SHA256SUMS` + `SHA256SUMS.sig`（SSH Ed25519，`family-release-2026` / `family-release`）。更新器先验签、再校验安装包与分卷；缺签名拒绝更新。发布时执行 `scripts/release/sign_release.ps1`。
+- FAM-08：`family_update.ps1` 助手备份 `app/`、等待安装结果、轮询 `http://127.0.0.1:{port}/api/health`，失败回滚并重启旧版本；NSIS 失败分支写入结果文件。
+- FAM-09：内置 `family_licensing.py`，提供 `/license` 与 `/api/license/*`；EULA 接受记录持久化。

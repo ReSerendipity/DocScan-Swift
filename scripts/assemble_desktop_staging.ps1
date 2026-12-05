@@ -1,4 +1,4 @@
-﻿#Requires -Version 5.1
+﻿﻿#Requires -Version 5.1
 <#
 .SYNOPSIS
   DocScan-Swift 桌面版 staging 组装：只归档 git 跟踪代码 + 指定 runtime。
@@ -103,7 +103,7 @@ $archivePaths = @(
     'README.md',
     'LICENSE',
     'NOTICE',
-    'THIRD_PARTY_NOTICES.md'
+    'docs/THIRD_PARTY_NOTICES.md'
 )
 & git -C $Root add -A -- @archivePaths
 if ($LASTEXITCODE -ne 0) { throw "git add 归档路径失败（$LASTEXITCODE）" }
