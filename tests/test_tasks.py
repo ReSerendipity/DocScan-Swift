@@ -6,6 +6,7 @@ import threading
 import time
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -37,6 +38,16 @@ def manager_factory(tmp_path: Path):
 def _disk_status(manager: TaskManager, task_id: str) -> str:
     path = manager.tasks_dir / task_id / "task.json"
     return json.loads(path.read_text(encoding="utf-8"))["status"]
+
+
+def test_progress_persist_is_throttled_but_keeps_stage_and_terminal_frames():
+    record = SimpleNamespace(_last_progress_phase="ocr", _last_progress_at=100.0)
+    should = TaskManager._should_persist_progress
+    assert should(record, "ocr", 1, 100, 100.2) is False
+    assert should(record, "ocr", 2, 100, 101.1) is True
+    assert should(record, "writing_results", 2, 100, 100.2) is True
+    assert should(record, "ocr", 100, 100, 100.2) is True
+    assert should(record, "ocr", 0, 100, 100.2) is True
 
 
 class _PersistGate:

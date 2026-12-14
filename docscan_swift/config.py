@@ -33,6 +33,9 @@ class Settings:
     segment_overlap: int = 160
     task_timeout_seconds: int = 1800
     model_timeout_seconds: int = 300
+    #: DOC-01：有界队列与解析线程数（避免批量目录无限排队、避免事件循环被解析阻塞）
+    max_queued_tasks: int = 100
+    inspect_workers: int = 2
     lighton_base_url: str = "http://127.0.0.1:8010/v1"
     lighton_model: str = "lightonai/LightOnOCR-3-0.8B"
     paddle_layout_dir: Path | None = None

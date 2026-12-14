@@ -66,3 +66,9 @@ class TaskStateError(DocScanError):
 class TaskTimeoutError(DocScanError):
     code = "TASK_TIMEOUT"
     message = "The task exceeded its configured time limit."
+
+
+class QueueFullError(DocScanError):
+    code = "QUEUE_FULL"
+    message = "Too many tasks are queued; retry after the current batch finishes."
+    status_code = 429

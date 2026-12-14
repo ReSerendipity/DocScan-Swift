@@ -53,11 +53,29 @@ def sniff_media_type(data: bytes) -> str:
     raise InvalidFileError()
 
 
+def sniff_media_type_path(path: Path) -> str:
+    """只读文件头判断类型，避免为嗅探把整份上传读进内存。"""
+    with open(path, "rb") as handle:
+        head = handle.read(1024 + 8)
+    return sniff_media_type(head)
+
+
 def inspect_document(data: bytes, settings: Settings) -> dict[str, Any]:
-    media_type = sniff_media_type(data)
+    return _inspect_document(sniff_media_type(data), data, settings)
+
+
+def inspect_document_path(
+    path: Path, settings: Settings, media_type: str | None = None
+) -> dict[str, Any]:
+    """DOC-01：基于磁盘文件做预检，PDF/图片都不需要常驻 bytes。"""
+    return _inspect_document(media_type or sniff_media_type_path(path), path, settings)
+
+
+def _inspect_document(media_type: str, source: Any, settings: Settings) -> dict[str, Any]:
     if media_type == "application/pdf":
+        pdf_source = str(source) if isinstance(source, Path) else source
         try:
-            document = pypdfium2.PdfDocument(data)
+            document = pypdfium2.PdfDocument(pdf_source)
         except Exception as exc:
             raise InvalidFileError("The PDF could not be opened.") from exc
         try:
@@ -96,8 +114,9 @@ def inspect_document(data: bytes, settings: Settings) -> dict[str, Any]:
             }
         finally:
             document.close()
+    image_source = source if isinstance(source, Path) else io.BytesIO(source)
     try:
-        with Image.open(io.BytesIO(data)) as probe:
+        with Image.open(image_source) as probe:
             expected = "PNG" if media_type == "image/png" else "JPEG"
             if probe.format != expected:
                 raise InvalidFileError("The file signature does not match a supported image.")
