@@ -1,8 +1,13 @@
 # DocScan Swift
 
+[![CI](https://img.shields.io/github/actions/workflow/status/ReSerendipity/DocScan-Swift/ci.yml?branch=main)](https://github.com/ReSerendipity/DocScan-Swift/actions/workflows/ci.yml)
+[![License](https://img.shields.io/github/license/ReSerendipity/DocScan-Swift)](LICENSE)
+
 本地 OCR 与文档解析工作台：导入 PNG / JPEG / 扫描 PDF，在本机逐页渲染，输出保留阅读顺序、表格结构与公式的 Markdown / JSON。
 
 不是云 OCR、通用聊天或网盘扫描工具。后端只监听 `127.0.0.1`，文档不会发送到第三方；LightOnOCR 适配层也只允许字面回环地址。
+
+> 治理规范：[ReSerendipity/.github/governance](https://github.com/ReSerendipity/.github/tree/main/governance)
 
 ## 当前验证状态
 
@@ -32,6 +37,16 @@
 - 表格解析 HTML / Markdown 单元格，保留 `rowspan` / `colspan` 与展开网格；无法解析时明确标记 `unparsed`，不拍平冒充结构。
 - LightOnOCR grounding 标签与边界框；PaddleOCR 官方 `parsing_res_list` 块顺序与边界框。
 - 空结果、异常、无效文件、PDF 渲染失败、模型未就绪、任务超时均有独立状态。
+
+**工作台实拍（2026-12-14，真实运行界面，示例输入为程序化合成文档页）**
+
+![主界面：导入区、模型就绪状态（PaddlePaddle READY / lightonai NOT_READY）与识别选项](docs/assets/readme-docscan-swift-01-home-20261214.png)
+
+![识别完成态：任务 SUCCEEDED、进度 100%、页面渲染预览与 Markdown 输出，附下载入口](docs/assets/readme-docscan-swift-02-result-20261214.png)
+
+![同一任务的 JSON 页签：结构化识别结果（page_index/status/markdown）](docs/assets/readme-docscan-swift-03-json-20261214.png)
+
+*图注：在真实本地服务中导入一张程序化合成的中英文测试文档（含表格），用默认复杂版面档 PaddleOCR-VL-1.6 完成识别；上图为主界面与两档模型状态（轻档未启动外部服务如实显示 `NOT_READY`），中图为 `SUCCEEDED` 后的页面预览 + Markdown，下图为 JSON 结构化输出。画面仅截取页面相关区域，不含本机路径等可识别元素。*
 
 ## 安装与启动
 
@@ -252,3 +267,11 @@ docs/MODELS.md              模型、许可与实测显存证据
 - FAM-07：Release 强制 `SHA256SUMS` + `SHA256SUMS.sig`（SSH Ed25519，`family-release-2026` / `family-release`）。更新器先验签、再校验安装包与分卷；缺签名拒绝更新。发布时执行 `scripts/release/sign_release.ps1`。
 - FAM-08：`family_update.ps1` 助手备份 `app/`、等待安装结果、轮询 `http://127.0.0.1:{port}/api/health`，失败回滚并重启旧版本；NSIS 失败分支写入结果文件。
 - FAM-09：内置 `family_licensing.py`，提供 `/license` 与 `/api/license/*`；EULA 接受记录持久化。
+
+## English
+
+DocScan Swift is a local OCR and document-parsing workbench. It imports PNG/JPEG or scanned PDF files, renders pages on the machine, and outputs Markdown/JSON that preserves reading order, table structure, and formulas. The backend listens only on 127.0.0.1, so documents never leave the computer, and the optional LightOnOCR adapter accepts literal loopback addresses only. Run it with `python -m docscan_swift` (default http://127.0.0.1:8765) or through the `docscan` CLI. Model weights are neither bundled nor auto-downloaded: the default complex pipeline needs PP-DocLayoutV2 and PaddleOCR-VL-1.6 under `models/`, while the lightweight tier talks to a user-started, vLLM-compatible LightOnOCR-3-0.8B service. Without weights the app reports NOT_READY and never fabricates recognition text.
+
+![Recognized result: page preview plus Markdown output with download links](docs/assets/readme-docscan-swift-02-result-20261214.png)
+
+*Caption: a completed task in the real running local workbench — status `SUCCEEDED`, progress 100%, rendered page preview and Markdown output, with Markdown/JSON download links. Input is a programmatically generated synthetic document; screenshot taken on 2026-12-14.*
