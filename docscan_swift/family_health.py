@@ -8,14 +8,14 @@ import shutil
 import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Callable
+from typing import Any, Callable
 
 from fastapi import FastAPI
 
 logger = logging.getLogger("family.health")
 
 
-def _gpu() -> dict:
+def _gpu() -> dict[str, Any]:
     executable = shutil.which("nvidia-smi")
     if not executable:
         return {"available": False, "reason": "nvidia-smi-not-found"}
@@ -50,16 +50,16 @@ def collect_health(
     disk_path: Path | str | None = None,
     model_state: str = "unknown",
     probe_gpu: bool = True,
-) -> dict:
+) -> dict[str, Any]:
     path = Path(disk_path) if disk_path else Path.cwd()
     try:
         usage = shutil.disk_usage(path)
-        disk = {"free_bytes": usage.free, "total_bytes": usage.total}
+        disk: dict[str, Any] = {"free_bytes": usage.free, "total_bytes": usage.total}
         disk_ok = usage.free >= 1024 * 1024 * 1024
     except OSError:
         disk = {"free_bytes": None, "total_bytes": None}
         disk_ok = False
-    payload = {
+    payload: dict[str, Any] = {
         "status": "ok" if disk_ok else "degraded",
         "service": service,
         "version": version,
