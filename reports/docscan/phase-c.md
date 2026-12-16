@@ -1,6 +1,6 @@
 # DocScan-Lite — Phase C：真实 OCR（R2）
 
-- 项目：`C:/Users/Doro/APP/repository/DocScan-Lite`
+- 项目：`<仓库根>`
 - 执行日期：2026-11-25（UTC+8）
 - 执行者：豆包（DeepSeek V4.1 Flash，未改模型）
 - 结论：**`MODEL_TESTED`**（范围：单张原创中文 A4 文档，官方 `PP-DocLayoutV2` 版面 + `PaddleOCR-VL-1.6` VLM，完整 `PaddleOCRVL(pipeline_version="v1.6")` 流水线，Windows 原生 GPU）
@@ -93,7 +93,7 @@ PaddleOCR 3.7.0 的 `PaddleOCRVL(pipeline_version="v1.6")` 默认版面模型为
 推理入口：`scripts/run_paddle_real.py`（采样 `nvidia-smi`、记录加载/推理耗时、导出官方结果、校验关键词）。
 
 ```powershell
-cd C:\Users\Doro\APP\repository\DocScan-Lite
+cd <仓库根>
 $env:PADDLE_PDX_DISABLE_MODEL_SOURCE_CHECK = "True"
 .venv-real\Scripts\python.exe scripts\run_paddle_real.py `
   --image results\real-20261125-110004\input.png `

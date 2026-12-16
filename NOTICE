@@ -11,5 +11,5 @@ projects and model weights:
 - PP-DocLayoutV2 — Apache-2.0 model weights.
 
 Model names and upstream attributions must be preserved when model outputs or
-derived materials are distributed. See THIRD_PARTY_NOTICES.md and docs/MODELS.md
+derived materials are distributed. See docs/THIRD_PARTY_NOTICES.md and docs/MODELS.md
 for official sources and license boundaries.
